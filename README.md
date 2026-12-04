@@ -1,4 +1,4 @@
-# PostQuantum Checker
+# PostQuantum
 
 **Cryptographic discovery, post-quantum migration analysis, and evidence-led assurance.**
 
