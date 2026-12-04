@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PostQuantum Checker Scan Report",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "scanner",
+    "generated_at",
+    "target",
+    "summary",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "target": {
+      "type": "string"
+    },
+    "scanner": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "files_scanned",
+        "files_skipped",
+        "findings",
+        "by_severity"
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "finding_id",
+          "rule_id",
+          "title",
+          "category",
+          "algorithm_family",
+          "quantum_relevance",
+          "severity",
+          "confidence",
+          "status",
+          "rationale",
+          "evidence",
+          "remediation_hint"
+        ]
+      }
+    }
+  }
+}
