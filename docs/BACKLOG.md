@@ -9,11 +9,13 @@
 - [x] Run tests/lint in target environment.
 - [x] Choose license (Apache-2.0 code, CC BY 4.0 docs/registry).
 - [x] Skip-folder check limited to paths inside the target.
-- [ ] CI workflow (pytest, ruff, mypy).
-- [ ] F6: first release evidence record (fixture results, artifact hashes, signature).
-- [ ] Tighten report schema (types, enums) and validate reports in CI.
-- [ ] Report files with unlisted extensions as not scanned.
+- [x] CI workflow (pytest, ruff, mypy, self-scan) on Python 3.11 to 3.14.
+- [x] F6: release evidence record (tests, rules, schema and artifact hashes) plus Sigstore build provenance attestation in the release workflow.
+- [x] Tighten report schema (types, enums) and validate reports in CI.
+- [x] Report files with unlisted extensions as not scanned.
 - [x] Rename CLI and package to `pqdocket` (`pqcheck` is taken on PyPI).
+- [ ] Enable GitHub private vulnerability reporting (referenced by SECURITY.md).
+- [ ] Cut first release `v0.1.0`.
 
 ## R1 — Interoperability
 - [ ] CycloneDX CBOM importer with provenance.

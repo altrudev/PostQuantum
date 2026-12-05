@@ -3,8 +3,10 @@
 ## R0 finish
 - [x] License files and LICENSING.md - check: LICENSE md5 matches canonical Apache-2.0
 - [x] Skip-dir, PQC-as-DSA and missed-signal fixes - check: pytest
-- [ ] CI workflow - check: green run on a PR
-- [ ] Schema validation of reports in CI
+- [x] CI workflow - check: green run on a PR
+- [x] Schema validation of reports in CI
+- [x] Release evidence record (F6) - check: tests/test_release_evidence.py
+- [ ] Tag v0.1.0
 - [ ] Enable GitHub private vulnerability reporting
 
 ## Repositioning

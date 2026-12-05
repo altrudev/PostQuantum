@@ -5,3 +5,4 @@
 - 2026-12-05: Product/CLI name `pqdocket` (repo stays PostQuantum) - free on PyPI; a docket is a case file, which avoids implying the authors vouch.
 - 2026-12-05: Signature features F1-F9 added to roadmap; priority F1 self-verifying record, F4 next step per gap, F6 release evidence; then F3 disproof-first verdicts.
 - 2026-12-05: Operators sign their own evidence records; authors/ALTRU.dev never sign or vouch for verdicts.
+- 2026-12-05: Release evidence (F6) = stdlib script + GitHub build provenance attestation (Sigstore, keyless) in the release workflow; actions pinned to commit SHAs.
