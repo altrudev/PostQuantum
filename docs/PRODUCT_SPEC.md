@@ -1,39 +1,55 @@
 # Product specification
 
 ## Definition
-PostQuantum Checker is a cryptographic inventory, post-quantum migration analysis, and evidence-led assurance platform. It discovers mechanisms across source, dependencies, build artifacts, protocols, certificates, and infrastructure, then links findings to assets and verifiable remediation.
+PostQuantum is an evidence-led assurance tool for post-quantum migration. It takes cryptographic inventories (its own, or CycloneDX CBOMs produced by other scanners), links them into an evidence graph, and evaluates specific, scoped migration claims against defined evidence requirements. Each verdict is a reproducible, signed evidence record that lists its scope, evidence, date, and limitations.
 
 ## Problem
-Organizations lack a reliable inventory of where cryptography is used, which assets depend on it, whether an implementation is active, and what must change. Algorithm-name searches miss indirect dependencies and overstate exposure when matches occur in comments, tests, or dead code.
+Cryptographic discovery is now widely available: open-source CBOM generators and commercial platforms already produce inventories, and many commercial tools add a single readiness score. What organizations still cannot do is **prove a specific migration claim**, for example "service X negotiates hybrid ML-KEM in production" or "release 4.2 contains no RSA key transport", in a form an auditor, regulator, or customer can check. Inventories show what was found; scores compress uncertainty into a number. Neither says what is proven, what is not, and why.
+
+## Positioning
+| | Typical scanners and platforms | PostQuantum |
+|---|---|---|
+| Output | Inventory (CBOM) and/or readiness score | Verdict on a named claim, with evidence and gaps |
+| Missing data | Often scored or omitted | Stays `unknown`, never counted as safe |
+| Discovery | Core product | Imported from any CycloneDX CBOM; built-in scanner is a fallback |
+| Audit trail | Varies | Content-hashed, signed evidence records, verifiable offline |
+
+PostQuantum does not compete on discovery breadth. It consumes other tools' inventories and adds the assurance layer on top.
 
 ## Users
-Developers; platform and security engineers; product security teams; enterprise risk owners; auditors and assessors.
+Security and platform engineers proving migration progress; product security teams answering customer and regulator questionnaires; auditors and assessors; risk owners; developers gating releases on claims.
+
+## Core concepts
+- **Inventory record**: a cryptographic asset with provenance (source tool and version, location, observation method, timestamp).
+- **Claim**: a precise statement about a named asset, version, and scope, written from a template (e.g. `negotiates-hybrid-mlkem`, `no-classical-key-transport`, `code-signing-uses-mldsa`).
+- **Evidence requirement profile**: the evidence a claim template needs before it can be `verified` (see ASSURANCE_MODEL.md).
+- **Verdict**: `verified`, `partial`, `unknown`, `not_compliant`, or `detected`, with the evidence used, the evidence missing, and limitations.
+- **Evidence record**: the verdict plus its inputs, content-hashed and signed by the organization that ran the evaluation (never by the PostQuantum authors).
 
 ## Workflows
-1. Scan local repositories, source bundles, manifests, and SBOMs.
-2. Build a provenance-rich cryptographic inventory.
-3. Correlate references with dependencies and runtime paths.
-4. Inspect protocols, certificates, endpoints, and deployment configuration.
-5. Classify quantum relevance by primitive and use case.
-6. Prioritize using confidentiality lifetime, asset criticality, and migration constraints.
-7. Generate remediation tasks and verification tests.
-8. Re-scan and compare evidence across releases.
+1. Import inventories: CycloneDX CBOMs from external tools, plus the built-in scanner.
+2. Normalize records into the evidence graph, keeping observed and inferred links distinct.
+3. State claims from templates for named assets and scopes.
+4. Evaluate claims against requirement profiles; produce verdicts and a gap list ("to verify this, provide: negotiated group from a TLS handshake of host Y").
+5. Collect missing evidence with authorized collectors (e.g. TLS handshake observation) or attach it manually.
+6. Sign verdicts as evidence records.
+7. Re-evaluate on new scans; diff verdicts between releases and flag regressions.
 
 ## Functional requirements
-- Inventory algorithm, operation, provider, version, parameter set, key size, protocol, asset, source, and evidence state where known.
-- Every finding includes provenance, scanner/rule version, timestamp, confidence, and reproducible evidence.
+- Import and export CycloneDX CBOM (1.6+), preserving fields PostQuantum does not interpret.
+- Record provenance for every inventory record and evidence item.
 - Distinguish key establishment, signatures, symmetric encryption, hashes, KDFs, MACs, RNGs, and key management.
-- Maintain a versioned standards registry with source and publication status.
-- Correlate manifests, lockfiles, SBOMs, native libraries, providers, and call sites.
-- Inspect TLS, SSH, VPN, certificates, firmware signing, and update paths within authorized scope.
-- Provide machine-readable reports and configurable CI gates.
-- Keep local scanning local by default; remote integrations require opt-in and least privilege.
+- Versioned claim templates and evidence requirement profiles, each tested with known-good and known-bad fixtures.
+- Verdicts list scope, evidence used, evidence missing, date, tool versions, and limitations.
+- Signed, content-hashed evidence records, verifiable offline without PostQuantum.
+- Versioned standards registry with source and publication status.
+- Local by default; any network collection is opt-in, allowlisted, and bounded.
 
 ## Non-functional requirements
-Deterministic findings for unchanged inputs/rules; explainable output; safe malformed-file handling; bounded CPU/memory/network; versioned schemas; no secret material in logs.
+Deterministic verdicts for unchanged inputs, rules, and profiles; explainable output; safe malformed-input handling; bounded CPU, memory, and network; versioned schemas; no secret material in logs or records.
 
 ## Success measures
-Precision/recall by rule and language; evidence actionability; inventory coverage; call-path correlation; false-positive rate; time to prioritize blockers.
+Share of claims reaching a definite verdict; accuracy of verdicts on expert-reviewed fixtures; actionability of gap lists; interoperability with external CBOM tools; time to answer an audit question with a verifiable record.
 
 ## Boundaries
-No quantum-computer timeline prediction, certification, blanket quantum-safe claim, or inference of runtime use from lexical matches.
+PostQuantum is a tool; its authors are not a verifier, auditor, or certification body and never sign or vouch for users' verdicts. No blanket readiness score; no certification or whole-system quantum-safe claim; no quantum-computer timeline prediction; no inference of runtime use from lexical matches; no attempt to out-scan dedicated discovery tools.
