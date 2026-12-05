@@ -59,4 +59,6 @@ Reports may contain sensitive paths and source excerpts. Treat them as confident
 Only claim capabilities that are implemented, tested, documented, and represented in the capability matrix. This project does not certify systems or guarantee security.
 
 ## License
+Copyright © 2026 Valentyn Rukhaylo (ALTRU.dev). All rights not granted by the licenses below are reserved.
+
 Code (`src/`, `tests/`, `schemas/`) is licensed under [Apache-2.0](LICENSE). Documentation (`docs/`, Markdown files) and the standards registry (`standards/`) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [LICENSING.md](LICENSING.md). Project names and logos are not licensed.
