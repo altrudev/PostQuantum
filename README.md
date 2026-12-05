@@ -26,7 +26,20 @@ pqdocket scan . --format json --output pqc-report.json
 pytest
 ```
 
-## Current capabilities (R0)
+## Working with CBOMs
+pqdocket reads and writes CycloneDX CBOMs, so it works with the inventories other scanners already produce.
+
+```bash
+# Export your scan as a CycloneDX 1.7 CBOM
+pqdocket scan . --format cbom --output my-app.cdx.json
+
+# Import CBOMs from any tool (CBOMkit, Keylens, xgrep, pqdocket...) into one inventory
+pqdocket import cbomkit-output.json my-app.cdx.json --output inventory.json
+```
+
+The inventory gives every cryptographic asset a quantum-relevance class, where it was found, and which file and tool it came from, and keeps the original component unchanged. Classification uses the CBOM's `algorithmFamily` first (CycloneDX 1.7), then names and parameters; certificates, keys and protocols take the most serious class among the algorithms they reference. Anything it can't classify is listed as `unknown`, never as safe.
+
+## Current capabilities (R0, R1)
 - Recursive local source scan for initial cryptographic indicators.
 - Line-level evidence, rule IDs, confidence, and file SHA-256.
 - JSON report output and versioned schema.
@@ -35,10 +48,11 @@ pytest
 - Strict, versioned report schema (1.1.0), validated in CI.
 - CI on Python 3.11 to 3.14 (lint, type check, tests, self-scan).
 - Every release ships its own evidence record (`release-evidence.json`) and a signed build provenance attestation.
-- Tests for representative detection and false-positive cases.
+- CycloneDX CBOM import (1.6, 1.7) into a normalized, versioned inventory (`schemas/inventory.schema.json`), and CBOM export (1.7) validated against the official CycloneDX schema.
+- Tests for representative detection and false-positive cases, plus real CBOMs from CBOMkit and the official CycloneDX examples.
 
 ## Not implemented
-CBOM import/export; claims and assurance evaluator; signed evidence records for user verdicts; semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
+Claims and assurance evaluator; signed evidence records for user verdicts; semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
 
 ## Layout
 - `docs/`: product, architecture, threat model, assurance, risk, roadmap, backlog.

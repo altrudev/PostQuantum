@@ -18,10 +18,12 @@
 - [x] Cut first release `v0.1.0`.
 
 ## R1 — Interoperability
-- [ ] CycloneDX CBOM importer with provenance.
-- [ ] CycloneDX CBOM exporter for built-in scanner findings.
-- [ ] Normalized inventory schema (versioned).
-- [ ] Fixtures: CBOMs from at least two external tools.
+- [x] CycloneDX CBOM importer (1.6, 1.7) with provenance and unchanged source components.
+- [x] CycloneDX 1.7 CBOM exporter for built-in scanner findings, validated against the official schema.
+- [x] Normalized inventory schema (versioned, 1.0.0).
+- [x] Fixtures: real CBOMkit outputs (Keycloak, Kafka, Flink) and official CycloneDX examples.
+- [ ] Fixture from a second scanner's own output (e.g. Keylens or xgrep run on a sample repo).
+- [ ] Merge the same asset reported by several tools (R3 evidence graph).
 - [ ] Load rules and classifications from `standards/registry.yaml`.
 
 ## R2 — Claims and evaluator

@@ -142,6 +142,7 @@
         "quantum_relevance": {
           "enum": [
             "draft_pqc_standard",
+            "hybrid_pqc",
             "pre_standard_pqc",
             "quantum_security_margin_assessment",
             "standardized_pqc_candidate",

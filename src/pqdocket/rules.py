@@ -22,13 +22,13 @@ PQC = "standardized_pqc_candidate"
 
 RULES = (
     Rule("PQC-KEYEX-001", "RSA reference",
-         re.compile(r"\bRSA(?:_|\b|[0-9])|\bRSA(?:SSA|ES)\b|\b(?:RS|PS)(?:256|384|512)\b", re.IGNORECASE),
+         re.compile(r"(?:\b|(?<=with))RSA(?:_|\b|[0-9]|(?=Public|Private|Key|OAEP|PSS|Padding))|\bRSA(?:SSA|ES)\b|\b(?:RS|PS)(?:256|384|512)\b", re.IGNORECASE),
          "public_key", "RSA", SHOR, "high",
          "RSA relies on integer factorization and is quantum-vulnerable under Shor's algorithm.",
          "Trace RSA use by operation: key transport, signatures, certificates, JWT, or legacy "
          "compatibility."),
     Rule("PQC-SIG-001", "ECDSA reference",
-         re.compile(r"\bECDSA\b|\bES(?:256K?|384|512)\b", re.IGNORECASE),
+         re.compile(r"(?:\b|(?<=with))ECDSA\b|\bES(?:256K?|384|512)\b", re.IGNORECASE),
          "signature", "ECDSA", SHOR, "high",
          "ECDSA relies on elliptic-curve discrete logarithms.",
          "Inventory signing, certificate, JWT, code-signing, and identity use."),
@@ -54,7 +54,7 @@ RULES = (
          "EdDSA uses elliptic-curve discrete-logarithm security.",
          "Identify signing and verification paths; assess post-quantum signature migration."),
     Rule("PQC-SIG-003", "DSA reference",
-         re.compile(r"(?<![A-Za-z0-9_])(?<!ML[-_])(?<!SLH[-_])(?<!FN[-_])DSA(?![A-Za-z0-9_])"),
+         re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=with)|(?<=WITH))(?<!ML[-_])(?<!SLH[-_])(?<!FN[-_])DSA(?![A-Za-z0-9_])"),
          "signature", "DSA", SHOR, "high",
          "Finite-field discrete-logarithm DSA is quantum-vulnerable.",
          "Confirm this is a cryptographic primitive and not an unrelated identifier."),
@@ -66,7 +66,7 @@ RULES = (
          "interoperability."),
     Rule("PQC-HYB-001", "Hybrid ML-KEM key exchange reference",
          re.compile(r"\b(?:X25519|SecP256r1|SecP384r1)[-_]?MLKEM(?:768|1024)\b", re.IGNORECASE),
-         "key_establishment", "Hybrid ECDH + ML-KEM", PQC, "info",
+         "key_establishment", "Hybrid ECDH + ML-KEM", "hybrid_pqc", "info",
          "Hybrid groups combine classical ECDH with ML-KEM (FIPS 203); a name match does not "
          "prove the group is negotiated.",
          "Confirm the hybrid group is offered and negotiated by both peers, and record fallback "
