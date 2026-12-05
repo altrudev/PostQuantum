@@ -1,31 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
+
 import hashlib
 from pathlib import Path
+
 from . import __version__
 from .models import Evidence, Finding, ScanReport, ScanSummary, utc_now
 from .rules import rules_for_line
 
-EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".java", ".kt", ".go", ".rs",
-              ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".swift", ".yaml",
+EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".java", ".kt",
+              ".go", ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".swift", ".yaml",
               ".yml", ".toml", ".json", ".xml", ".properties", ".conf", ".ini", ".tf", ".sh"}
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache",
              "dist", "build", "target", ".mypy_cache", ".ruff_cache"}
 MAX_FILE_BYTES = 2_000_000
 
+
+def _candidates(root: Path) -> list[Path]:
+    if root.is_file():
+        return [root] if not root.is_symlink() and root.suffix.lower() in EXTENSIONS else []
+    # Only folders inside the target are checked, so a checkout at ~/build/app is still scanned.
+    return [
+        p for p in root.rglob("*") if p.is_file() and not p.is_symlink()
+        and not any(part in SKIP_DIRS for part in p.relative_to(root).parts[:-1])
+        and p.suffix.lower() in EXTENSIONS
+    ]
+
+
 def scan_path(target: str | Path) -> ScanReport:
     root = Path(target).expanduser().resolve()
     if not root.exists():
         raise FileNotFoundError(f"Target does not exist: {root}")
-    candidates = [root] if root.is_file() and not root.is_symlink() and root.stat().st_size <= MAX_FILE_BYTES else [
-        p for p in root.rglob("*") if p.is_file() and not p.is_symlink()
-        and not any(part in SKIP_DIRS for part in p.parts)
-        and p.suffix.lower() in EXTENSIONS and p.stat().st_size <= MAX_FILE_BYTES
-    ]
-    if root.is_file() and root.suffix.lower() not in EXTENSIONS:
-        candidates = []
     summary, findings = ScanSummary(), []
-    for path in candidates:
+    for path in _candidates(root):
         try:
+            if path.stat().st_size > MAX_FILE_BYTES:
+                summary.files_skipped += 1
+                continue
             raw = path.read_bytes()
             content = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError):
