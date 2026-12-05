@@ -12,12 +12,12 @@ R0 foundation nearly done. Licensed (Apache-2.0 code, CC BY 4.0 docs/registry). 
 - Oversized files now counted as skipped.
 
 ## Next
-1. Pick the new CLI/product name, then add CI (pytest, ruff, mypy) to close R0.
+1. Add CI (pytest, ruff, mypy) and the first release evidence record (F6) to close R0.
 2. R1: CycloneDX CBOM import/export.
 
 ## Gotchas
 - Direction changed 2026-12-05: assurance layer, not a scanner. Read docs/PRODUCT_SPEC.md and docs/ROADMAP.md first.
-- `pqcheck` is taken on PyPI; `shorline` too (both PQC scanners).
+- Renamed to `pqdocket` (module src/pqdocket). `pqcheck` and `shorline` are taken on PyPI by other PQC scanners.
 - Repo About/settings: chat sandbox proxy blocks settings writes; use gh on the VPS (signed in as altrudev).
 - Private vulnerability reporting is off, but SECURITY.md refers to it.
 - Rules are hardcoded in rules.py; standards/registry.yaml is not loaded by code yet.

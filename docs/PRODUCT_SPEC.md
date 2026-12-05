@@ -29,10 +29,10 @@ Security and platform engineers proving migration progress; product security tea
 ## Workflows
 1. Import inventories: CycloneDX CBOMs from external tools, plus the built-in scanner.
 2. Normalize records into the evidence graph, keeping observed and inferred links distinct.
-3. State claims from templates for named assets and scopes.
-4. Evaluate claims against requirement profiles; produce verdicts and a gap list ("to verify this, provide: negotiated group from a TLS handshake of host Y").
+3. State claims in plain English or from templates for named assets and scopes; pqdocket shows the exact claim it evaluated.
+4. Evaluate claims against requirement profiles, including attempts to disprove them; produce verdicts and a gap list where every gap names the action that would close it ("to verify this, provide: negotiated group from a TLS handshake of host Y").
 5. Collect missing evidence with authorized collectors (e.g. TLS handshake observation) or attach it manually.
-6. Sign verdicts as evidence records.
+6. Sign verdicts as evidence records: a self-verifying offline HTML file with outside time stamps.
 7. Re-evaluate on new scans; diff verdicts between releases and flag regressions.
 
 ## Functional requirements

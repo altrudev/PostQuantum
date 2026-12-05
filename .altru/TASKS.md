@@ -9,7 +9,8 @@
 
 ## Repositioning
 - [x] Rewrite spec, roadmap, backlog, architecture around assurance layer
-- [ ] Choose new CLI/product name and rename package
+- [x] Choose new CLI/product name and rename package (pqdocket)
+- [x] Add signature features F1-F9 to roadmap
 
 ## Backlog
 - Load rules from standards/registry.yaml
