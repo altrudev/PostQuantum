@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/altrudev/PostQuantum/schemas/inventory.schema.json",
+  "title": "pqdocket Inventory",
+  "description": "Normalized cryptographic inventory imported from CycloneDX CBOMs. Each record keeps its source component unchanged.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generator",
+    "generated_at",
+    "sources",
+    "records",
+    "summary"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.\\d+\\.\\d+$"
+    },
+    "generator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pqdocket"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "records",
+        "unknown",
+        "by_quantum_relevance",
+        "by_asset_type"
+      ],
+      "properties": {
+        "records": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "by_quantum_relevance": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "vulnerable_to_large_scale_shor",
+              "standardized_pqc_candidate",
+              "draft_pqc_standard",
+              "pre_standard_pqc",
+              "pqc_not_nist_standardized",
+              "hybrid_pqc",
+              "classically_weak",
+              "quantum_security_margin_assessment",
+              "unknown"
+            ]
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "by_asset_type": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "source_format",
+        "serial_number",
+        "tools",
+        "components_total",
+        "crypto_assets"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_format": {
+          "type": "string",
+          "pattern": "^CycloneDX 1\\.[0-9]+$"
+        },
+        "serial_number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "components_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "crypto_assets": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "occurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "location",
+        "line",
+        "offset",
+        "symbol",
+        "additional_context"
+      ],
+      "properties": {
+        "location": {
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "symbol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "additional_context": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_id",
+        "asset_type",
+        "name",
+        "algorithm_family",
+        "primitive",
+        "parameter_set",
+        "curve",
+        "quantum_relevance",
+        "classification_basis",
+        "related_refs",
+        "occurrences",
+        "provenance",
+        "source_component"
+      ],
+      "properties": {
+        "record_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "asset_type": {
+          "enum": [
+            "algorithm",
+            "protocol",
+            "certificate",
+            "related-crypto-material",
+            "unknown"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "algorithm_family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "primitive": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parameter_set": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "curve": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quantum_relevance": {
+          "enum": [
+            "vulnerable_to_large_scale_shor",
+            "standardized_pqc_candidate",
+            "draft_pqc_standard",
+            "pre_standard_pqc",
+            "pqc_not_nist_standardized",
+            "hybrid_pqc",
+            "classically_weak",
+            "quantum_security_margin_assessment",
+            "unknown"
+          ]
+        },
+        "classification_basis": {
+          "type": "string",
+          "minLength": 1
+        },
+        "related_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "occurrences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/occurrence"
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "source_file",
+            "source_sha256",
+            "source_format",
+            "serial_number",
+            "tools",
+            "bom_ref"
+          ],
+          "properties": {
+            "method": {
+              "enum": [
+                "imported",
+                "lexical"
+              ]
+            },
+            "source_file": {
+              "type": "string"
+            },
+            "source_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "source_format": {
+              "type": "string"
+            },
+            "serial_number": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "bom_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "source_component": {
+          "type": "object",
+          "description": "The original CycloneDX component, unchanged."
+        }
+      }
+    }
+  }
+}
