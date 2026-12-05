@@ -1,46 +1,48 @@
-# Initial backlog
+# Backlog
 
-## P0 — Foundation
+## R0 — Foundation
 - [x] Package/CLI skeleton.
-- [x] Initial RSA, ECDH, ECDSA, EdDSA, DSA, ML-KEM, ML-DSA, SLH-DSA, AES, SHA indicators.
+- [x] Lexical indicators: RSA, ECDH, DH, ECDSA, EdDSA, DSA, EC curves, ML-KEM, hybrid ML-KEM, Kyber, ML-DSA, Dilithium, SLH-DSA, FN-DSA, AES, SHA.
 - [x] Line-level evidence and file hash.
 - [x] JSON report and schema.
-- [x] Initial unit tests.
+- [x] Unit tests, including false-positive cases.
 - [x] Run tests/lint in target environment.
 - [x] Choose license (Apache-2.0 code, CC BY 4.0 docs/registry).
-- [x] Fix skip-dir check to use paths inside the target only.
-- [x] Stop flagging ML-DSA/SLH-DSA/FN-DSA as classical DSA.
-- [x] Add hybrid, pre-standard PQC, JWT, finite-field DH and curve indicators.
-- [ ] Add CI workflow (tests, ruff, mypy).
-- [ ] Load rules from `standards/registry.yaml` instead of hardcoding.
-- [ ] Validate report against JSON Schema in CI.
-- [ ] Review symlink behavior and extension coverage.
+- [x] Skip-folder check limited to paths inside the target.
+- [ ] CI workflow (pytest, ruff, mypy).
+- [ ] Tighten report schema (types, enums) and validate reports in CI.
+- [ ] Report files with unlisted extensions as not scanned.
+- [ ] Rename CLI (`pqcheck` is taken on PyPI).
 
-## P1 — Inventory
-- [ ] Curated fixtures per language/API.
-- [ ] Parser-aware comment/string suppression.
-- [ ] Tree-sitter adapters.
-- [ ] Package and lockfile parsers.
-- [ ] CycloneDX and SPDX import.
-- [ ] Suppression file with reason and expiry.
-- [ ] SARIF output.
+## R1 — Interoperability
+- [ ] CycloneDX CBOM importer with provenance.
+- [ ] CycloneDX CBOM exporter for built-in scanner findings.
+- [ ] Normalized inventory schema (versioned).
+- [ ] Fixtures: CBOMs from at least two external tools.
+- [ ] Load rules and classifications from `standards/registry.yaml`.
 
-## P1 — Evidence graph
-- [ ] Versioned inventory schema.
-- [ ] Graph node/edge types.
-- [ ] Correlation confidence.
+## R2 — Claims and evaluator
+- [ ] Claim file format (YAML) and template registry.
+- [ ] Evidence requirement profiles for the first three templates.
+- [ ] Evaluator producing verdicts and gap lists.
+- [ ] Known-good and known-bad fixtures per template.
+
+## R3 — Evidence graph
+- [ ] Graph node and edge types; observed vs inferred links.
 - [ ] Stable finding fingerprints across line movement.
-- [ ] Scan comparison/regression detection.
+- [ ] Verdict diff between scans and releases.
 
-## P2 — Protocols and PQC verification
-- [ ] TLS/SSH inventory and certificate metadata.
-- [ ] Explicit endpoint allowlist.
-- [ ] Provider capability matrix.
-- [ ] ML-KEM, ML-DSA, SLH-DSA adapters and test vectors.
-- [ ] Interoperability and key lifecycle checks.
+## R4 — Signed records
+- [ ] Content-hashed verdict bundle format.
+- [ ] Detached signature and offline verifier.
+- [ ] Evaluate in-toto/DSSE and ML-DSA signing.
 
-## P2 — Product surface
-- [ ] GitHub Action and policy configuration.
-- [ ] HTML/PDF report.
-- [ ] Dashboard.
-- [ ] Enterprise self-hosted deployment.
+## R5 — Deployment collectors
+- [ ] TLS handshake observer (negotiated group, signature algorithm) with allowlist.
+- [ ] SSH key-exchange observer.
+- [ ] Certificate metadata collector.
+
+## R6+ — Product surface
+- [ ] GitHub Action gating on verdicts.
+- [ ] HTML report of verdicts and gaps.
+- [ ] Commercial layer (outside this repository).

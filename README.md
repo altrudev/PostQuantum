@@ -1,6 +1,8 @@
 # PostQuantum
 
-**Cryptographic discovery, post-quantum migration analysis, and evidence-led assurance.**
+**Evidence-led assurance for post-quantum migration: prove specific claims, not scores.**
+
+Many tools already find cryptography and produce inventories (CBOMs) or readiness scores. PostQuantum is aimed at the next question: *can you prove this specific migration claim?* It is designed to take inventories from any CycloneDX CBOM tool (or its own scanner), evaluate named claims such as "service X negotiates hybrid ML-KEM" against defined evidence requirements, and produce signed verdicts that list what is proven, what is missing, and why. See [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Status: foundation scaffold / early MVP. This repository is not a cryptographic verifier, penetration-testing tool, certification, or proof that a system is quantum-safe.
 
@@ -24,7 +26,7 @@ pqcheck scan . --format json --output pqc-report.json
 pytest
 ```
 
-## Current capabilities
+## Current capabilities (R0)
 - Recursive local source scan for initial cryptographic indicators.
 - Line-level evidence, rule IDs, confidence, and file SHA-256.
 - JSON report output and versioned schema.
@@ -33,7 +35,7 @@ pytest
 - Tests for representative detection and false-positive cases.
 
 ## Not implemented
-CI; schema validation of reports; semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
+CBOM import/export; claims and assurance evaluator; signed evidence records; CI; schema validation of reports; semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
 
 ## Layout
 - `docs/`: product, architecture, threat model, assurance, risk, roadmap, backlog.
