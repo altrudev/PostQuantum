@@ -9,3 +9,4 @@
 - 2026-12-05: R1 classification order = CycloneDX 1.7 algorithmFamily, then weak/key/symmetric names, then lexical rules; composites (certs, keys, protocols) take the worst referenced class; CBOMkit dependency links followed. Unknown stays unknown.
 - 2026-12-05: Hybrid rule gets its own relevance `hybrid_pqc` (was standardized_pqc_candidate).
 - 2026-12-05: Fixtures are real third-party CBOMs committed unmodified with licenses noted; running external scanners on the VPS is not done from chat.
+- 2026-12-05: R2 = automatic `pqdocket check` (Val: no typing needed; signing opt-in). Claims file JSON, auto-proposed claims, plain-English optional. Lexical evidence never verifies; CBOMs auto-discovered only in the top folder; docs/images don't block verified, unknown file types do.

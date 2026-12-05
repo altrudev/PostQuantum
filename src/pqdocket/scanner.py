@@ -19,7 +19,7 @@ MAX_FILE_BYTES = 2_000_000
 SCHEMA_VERSION = "1.1.0"
 
 
-def _candidates(root: Path) -> tuple[list[Path], int]:
+def _candidates(root: Path, exclude: frozenset[Path] = frozenset()) -> tuple[list[Path], int]:
     """Return files to scan and the number of files left out because of their type."""
     if root.is_file():
         if root.is_symlink() or root.suffix.lower() not in EXTENSIONS:
@@ -27,7 +27,7 @@ def _candidates(root: Path) -> tuple[list[Path], int]:
         return [root], 0
     scan, not_scanned = [], 0
     for p in root.rglob("*"):
-        if not p.is_file() or p.is_symlink():
+        if not p.is_file() or p.is_symlink() or p.resolve() in exclude:
             continue
         # Only folders inside the target are checked, so a checkout at ~/build/app is scanned.
         if any(part in SKIP_DIRS for part in p.relative_to(root).parts[:-1]):
@@ -39,12 +39,13 @@ def _candidates(root: Path) -> tuple[list[Path], int]:
     return scan, not_scanned
 
 
-def scan_path(target: str | Path) -> ScanReport:
+def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset()) -> ScanReport:
+    """Scan a folder or file. Paths in `exclude` (resolved) are left out entirely."""
     root = Path(target).expanduser().resolve()
     if not root.exists():
         raise FileNotFoundError(f"Target does not exist: {root}")
     summary, findings = ScanSummary(), []
-    candidates, summary.files_not_scanned = _candidates(root)
+    candidates, summary.files_not_scanned = _candidates(root, frozenset(p.resolve() for p in exclude))
     for path in candidates:
         try:
             if path.stat().st_size > MAX_FILE_BYTES:

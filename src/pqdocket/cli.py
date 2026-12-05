@@ -6,7 +6,21 @@ from pathlib import Path
 from typing import Any
 
 from .cbom import CbomError, import_cboms, report_to_cbom
+from .claims import (
+    CLAIMS_FILE,
+    LABELS,
+    ClaimError,
+    evaluate,
+    load_claims,
+    merge,
+    parse_claim,
+    propose,
+    save_claims,
+)
+from .evidence import gather
 from .scanner import scan_path
+
+MARKS = {"verified": "[ok]", "partial": "[~]", "unknown": "[?]", "not_compliant": "[x]"}
 
 
 def _emit(data: dict[str, Any], output: str | None, label: str) -> None:
@@ -18,9 +32,56 @@ def _emit(data: dict[str, Any], output: str | None, label: str) -> None:
         print(rendered, end="")
 
 
+def _claims_path(target: Path, explicit: str | None) -> Path:
+    if explicit:
+        return Path(explicit)
+    return (target if target.is_dir() else target.parent) / CLAIMS_FILE
+
+
+def _print_verdicts(result: dict[str, Any], details: bool) -> None:
+    rows = result["verdicts"]
+    name = Path(result["target"]).name or result["target"]
+    print(f"pqdocket check - {name} - {len(rows)} claim(s)\n")
+    for v in rows:
+        print(f"{MARKS[v['verdict']]} {v['statement']}: {LABELS[v['verdict']]}")
+        print(f"    {v['headline']}")
+        for line in v["evidence"][: (None if details else 2)]:
+            print(f"    - {line}")
+        for gap in v["missing"][: (None if details else 1)]:
+            print(f"    Next: {gap['next_step']}")
+        if details:
+            for d in v["disproof"]:
+                print(f"    Disproof - {d['check']}: {d['result'].replace('_', ' ')}")
+                for f in d["findings"]:
+                    print(f"        {f}")
+            for lim in v["limitations"]:
+                print(f"    Limits: {lim}")
+        print()
+    counts = ", ".join(f"{n} {LABELS[k].lower()}" for k, n in result["summary"].items() if n)
+    print(f"Summary: {counts or 'no claims enabled'}")
+    print(result["signing_note"])
+    if result["inputs"]["cbom_errors"]:
+        print("CBOM files skipped: " + "; ".join(result["inputs"]["cbom_errors"]))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pqdocket")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    check = sub.add_parser("check", help="Work out which claims apply, check them, and show the verdicts")
+    check.add_argument("target", nargs="?", default=".")
+    check.add_argument("--cbom", action="append", default=[], help="CBOM from another tool (repeatable)")
+    check.add_argument("--claims", help=f"claims file (default: {CLAIMS_FILE} in the target folder)")
+    check.add_argument("--exclude", action="append", default=[], metavar="GLOB",
+                       help='leave files out, relative to the target, e.g. "tests/**" (repeatable)')
+    check.add_argument("--no-save", action="store_true", help="do not create or update the claims file")
+    check.add_argument("--details", action="store_true", help="show all evidence, disproof checks and limits")
+    check.add_argument("--output", help="write the full verdicts as JSON")
+
+    claim = sub.add_parser("claim", help='Add a claim in plain English, e.g. "api.example.com uses hybrid ML-KEM"')
+    claim.add_argument("text")
+    claim.add_argument("--target", default=".", help="project folder (default: current folder)")
+    claim.add_argument("--claims", help=f"claims file (default: {CLAIMS_FILE} in the project folder)")
 
     scan = sub.add_parser("scan", help="Scan a local source directory or file")
     scan.add_argument("target")
@@ -36,14 +97,37 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "import":
             _emit(import_cboms(args.cboms).to_dict(), args.output, "Inventory")
-            return 0
-        report = scan_path(args.target)
-    except (OSError, ValueError) as exc:  # CbomError is a ValueError
-        kind = "import" if isinstance(exc, CbomError) else "error"
+        elif args.command == "scan":
+            report = scan_path(args.target)
+            data = report_to_cbom(report) if args.format == "cbom" else report.to_dict()
+            _emit(data, args.output, "CBOM" if args.format == "cbom" else "Report")
+        elif args.command == "claim":
+            target = Path(args.target).expanduser().resolve()
+            path = _claims_path(target, args.claims)
+            new = parse_claim(args.text, target.name or str(target))
+            claims, added = merge(load_claims(path), [new])
+            save_claims(path, claims)
+            state = "Added" if added else "Already present"
+            print(f"Understood as: {new.statement}  [{new.template}, {new.scope['kind']}]")
+            print(f"{state} in {path}. Run: pqdocket check")
+        else:
+            target = Path(args.target).expanduser().resolve()
+            path = _claims_path(target, args.claims)
+            ctx = gather(target, [Path(p) for p in args.cbom], exclude={path}, exclude_globs=args.exclude)
+            claims, added = merge(load_claims(path), propose(ctx))
+            if not args.no_save and (added or not path.exists()):
+                save_claims(path, claims)
+                print(f"Saved {len(added)} new claim(s) to {path}\n")
+            result = evaluate(claims, ctx)
+            _print_verdicts(result, args.details)
+            if args.output:
+                Path(args.output).write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n",
+                                             encoding="utf-8")
+                print(f"Verdicts written to {args.output}")
+    except BrokenPipeError:  # output piped into e.g. `head`
+        return 0
+    except (OSError, ValueError) as exc:  # CbomError and ClaimError are ValueErrors
+        kind = "import" if isinstance(exc, CbomError) else "claim" if isinstance(exc, ClaimError) else "error"
         print(f"pqdocket: {kind}: {exc}", file=sys.stderr)
         return 2
-    if args.format == "cbom":
-        _emit(report_to_cbom(report), args.output, "CBOM")
-    else:
-        _emit(report.to_dict(), args.output, "Report")
     return 0

@@ -2,7 +2,7 @@
 Updated: 2026-12-05
 
 ## Now
-R1 done on branch altru/r1-cbom (CBOM import 1.6/1.7, export 1.7, inventory schema), version 0.2.0 pending merge and tag. 86 tests.
+R2 built on branch altru/r2-check (pqdocket check, claims file, plain-English claims, disproof checks), version 0.3.0 pending review, merge and tag. v0.2.1 released (v0.2.0 superseded).
 
 ## Last session
 - Chose open-core licensing; added LICENSE, NOTICE, LICENSING.md; removed LICENSE-DECISION.md.
@@ -12,8 +12,8 @@ R1 done on branch altru/r1-cbom (CBOM import 1.6/1.7, export 1.7, inventory sche
 - Oversized files now counted as skipped.
 
 ## Next
-1. Merge R1 PR, tag v0.2.0.
-2. R2: claim templates, evidence requirement profiles, evaluator with disproof checks (F3), next steps (F4), plain-English claims (F5).
+1. Merge R2 PR, tag v0.3.0.
+2. R3 evidence graph (stable fingerprints, verdict diffs) or R4 signed self-verifying records (F1, F2) - ask Val which first.
 
 ## Gotchas
 - Open question for Val: keep GitHub Actions (CI + release attestation) or switch to local scripts (his earlier preference elsewhere).
