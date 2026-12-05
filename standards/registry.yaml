@@ -1,4 +1,4 @@
-registry_version: "2026-12-04"
+registry_version: "2026-12-05"
 algorithms:
   - id: nist-fips-203
     name: ML-KEM
@@ -25,10 +25,25 @@ algorithms:
     status: selected_for_standardization
     source: https://csrc.nist.gov/projects/post-quantum-cryptography
     note: Do not label as finalized FIPS until authoritative publication confirms it.
+  - id: nist-fips-206
+    name: FN-DSA
+    type: digital_signature
+    status: in_development
+    standard: FIPS 206 (draft)
+    source: https://csrc.nist.gov/pubs/ir/8547/final
+    note: Based on Falcon. NIST IR 8547 (final, 2026-10-27) states the FIPS is under development.
+transition_guidance:
+  - id: nist-ir-8547
+    name: Transition to Post-Quantum Cryptography Standards
+    status: final
+    published: "2026-10-27"
+    source: https://csrc.nist.gov/pubs/ir/8547/final
 classical_families:
   - {name: RSA, type: public_key, quantum_relevance: vulnerable_to_large_scale_shor}
   - {name: ECDH, type: key_establishment, quantum_relevance: vulnerable_to_large_scale_shor}
+  - {name: DH, type: key_establishment, quantum_relevance: vulnerable_to_large_scale_shor}
   - {name: ECDSA, type: digital_signature, quantum_relevance: vulnerable_to_large_scale_shor}
+  - {name: DSA, type: digital_signature, quantum_relevance: vulnerable_to_large_scale_shor}
   - {name: EdDSA, type: digital_signature, quantum_relevance: vulnerable_to_large_scale_shor}
   - {name: AES, type: symmetric_encryption, quantum_relevance: quantum_security_margin_assessment}
   - {name: SHA-2, type: hash, quantum_relevance: quantum_security_margin_assessment}

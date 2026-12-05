@@ -28,10 +28,12 @@ pytest
 - Recursive local source scan for initial cryptographic indicators.
 - Line-level evidence, rule IDs, confidence, and file SHA-256.
 - JSON report output and versioned schema.
-- Tests for representative detection cases.
+- Hybrid (X25519MLKEM768), pre-standard (Kyber, Dilithium), JWT (RS256, ES256) and finite-field DH indicators.
+- Oversized and unreadable files are counted as skipped, never silently dropped.
+- Tests for representative detection and false-positive cases.
 
 ## Not implemented
-Semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
+CI; schema validation of reports; semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
 
 ## Layout
 - `docs/`: product, architecture, threat model, assurance, risk, roadmap, backlog.
@@ -39,14 +41,14 @@ Semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate 
 - `schemas/`: machine-readable report schema.
 - `src/pqcheck/`: CLI and discovery engine.
 - `tests/`: unit tests and regression fixtures.
-- `.github/workflows/`: CI.
 
 ## Standards references
 - NIST FIPS 203 / ML-KEM: https://csrc.nist.gov/pubs/fips/203/final
 - NIST FIPS 204 / ML-DSA: https://csrc.nist.gov/pubs/fips/204/final
 - NIST FIPS 205 / SLH-DSA: https://csrc.nist.gov/pubs/fips/205/final
+- NIST FIPS 206 / FN-DSA (in development, not final): https://csrc.nist.gov/presentations/2025/fips-206-fn-dsa-falcon
 - NIST PQC project: https://csrc.nist.gov/projects/post-quantum-cryptography
-- NIST IR 8547: https://csrc.nist.gov/pubs/ir/8547/ipd
+- NIST IR 8547: https://csrc.nist.gov/pubs/ir/8547/final
 
 Verify current authoritative publication/revision status before making normative or compliance claims.
 
@@ -55,3 +57,6 @@ Reports may contain sensitive paths and source excerpts. Treat them as confident
 
 ## Release discipline
 Only claim capabilities that are implemented, tested, documented, and represented in the capability matrix. This project does not certify systems or guarantee security.
+
+## License
+Code (`src/`, `tests/`, `schemas/`) is licensed under [Apache-2.0](LICENSE). Documentation (`docs/`, Markdown files) and the standards registry (`standards/`) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [LICENSING.md](LICENSING.md). Project names and logos are not licensed.
