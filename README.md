@@ -26,6 +26,19 @@ pqdocket scan . --format json --output pqc-report.json
 pytest
 ```
 
+## Check your project
+```bash
+pqdocket check .
+```
+pqdocket works out which post-quantum migration claims apply to the folder (for example "no classical key establishment" or "uses ML-KEM"), checks each one, and tries to disprove it by looking where the scan itself does not: key files, Dockerfiles and deploy scripts, TLS group lists, dependency files. Each claim gets one of four verdicts: **Verified**, **Partly shown**, **Unknown** or **Not met**, with the evidence and the next step for every gap.
+
+- The claims are saved to `pqdocket-claims.json`, so the next run checks the same things. Set `"enabled": false` on a claim to turn it off.
+- Add a claim pqdocket can't guess, in plain English: `pqdocket claim "api.example.com uses hybrid ML-KEM"`.
+- Text matching alone never reaches **Verified**. Add a CBOM from a language-aware scanner (`--cbom file`, or put it in the top folder) for that; the CBOM must describe files that exist in this folder.
+- Nothing is skipped silently: symlinks, unreadable folders, files of unknown types and files too large to read are listed as gaps and block **Verified**. Dependency folders (`node_modules`, `.venv`, `vendor`) are named in the limits.
+- `--exclude "tests/**"` leaves folders out; `--details` shows every disproof check; `--output pqdocket-verdicts.json` writes the full result (schema `schemas/verdicts.schema.json`).
+- Results are unsigned. Signing is opt-in, with your own key (planned).
+
 ## Working with CBOMs
 pqdocket reads and writes CycloneDX CBOMs, so it works with the inventories other scanners already produce.
 
@@ -39,7 +52,7 @@ pqdocket import cbomkit-output.json my-app.cdx.json --output inventory.json
 
 The inventory gives every cryptographic asset a quantum-relevance class, where it was found, and which file and tool it came from, and keeps the original component unchanged. Classification uses the CBOM's `algorithmFamily` first (CycloneDX 1.7), then names and parameters; certificates, keys and protocols take the most serious class among the algorithms they reference. Anything it can't classify is listed as `unknown`, never as safe.
 
-## Current capabilities (R0, R1)
+## Current capabilities (R0 to R2)
 - Recursive local source scan for initial cryptographic indicators.
 - Line-level evidence, rule IDs, confidence, and file SHA-256.
 - JSON report output and versioned schema.
@@ -49,10 +62,11 @@ The inventory gives every cryptographic asset a quantum-relevance class, where i
 - CI on Python 3.11 to 3.14 (lint, type check, tests, self-scan).
 - Every release ships its own evidence record (`release-evidence.json`) and a signed build provenance attestation.
 - CycloneDX CBOM import (1.6, 1.7) into a normalized, versioned inventory (`schemas/inventory.schema.json`), and CBOM export (1.7) validated against the official CycloneDX schema.
+- Automatic claims check (`pqdocket check`): proposes claims, checks them with disproof attempts, explains every gap; claims file and plain-English claims.
 - Tests for representative detection and false-positive cases, plus real CBOMs from CBOMkit and the official CycloneDX examples.
 
 ## Not implemented
-Claims and assurance evaluator; signed evidence records for user verdicts; semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
+Signed evidence records; endpoint (TLS/SSH) collectors; signed evidence records for user verdicts; semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
 
 ## Layout
 - `docs/`: product, architecture, threat model, assurance, risk, roadmap, backlog.

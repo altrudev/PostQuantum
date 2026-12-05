@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/altrudev/PostQuantum/schemas/verdicts.schema.json",
+  "title": "pqdocket Verdicts",
+  "description": "Result of pqdocket check: one verdict per enabled claim, with evidence, gaps, disproof attempts and limits. Unsigned unless signed by the operator with their own key.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool",
+    "evaluated_at",
+    "target",
+    "signed",
+    "signing_note",
+    "inputs",
+    "summary",
+    "verdicts"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.\\d+\\.\\d+$"
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pqdocket"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "evaluated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "signed": {
+      "type": "boolean"
+    },
+    "signing_note": {
+      "type": "string"
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scan_schema_version",
+        "files_scanned",
+        "files_skipped",
+        "files_not_scanned",
+        "cbom_sources",
+        "cbom_errors"
+      ],
+      "properties": {
+        "scan_schema_version": {
+          "type": "string"
+        },
+        "files_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_not_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cbom_sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "sha256",
+              "tools"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "cbom_errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verified",
+        "partial",
+        "unknown",
+        "not_compliant"
+      ],
+      "properties": {
+        "verified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "partial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_compliant": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/verdict"
+      }
+    }
+  },
+  "$defs": {
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "claim_id",
+        "template",
+        "statement",
+        "scope",
+        "verdict",
+        "headline",
+        "evidence",
+        "missing",
+        "disproof",
+        "limitations"
+      ],
+      "properties": {
+        "claim_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "template": {
+          "enum": [
+            "no-classical-key-establishment",
+            "uses-ml-kem",
+            "uses-pqc-signatures",
+            "negotiates-hybrid-mlkem"
+          ]
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "object",
+          "required": [
+            "kind",
+            "target"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "folder",
+                "endpoint"
+              ]
+            },
+            "target": {
+              "type": "string"
+            }
+          }
+        },
+        "verdict": {
+          "enum": [
+            "verified",
+            "partial",
+            "unknown",
+            "not_compliant"
+          ]
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "what",
+              "next_step"
+            ],
+            "properties": {
+              "what": {
+                "type": "string",
+                "minLength": 1
+              },
+              "next_step": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "disproof": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "check",
+              "result",
+              "findings"
+            ],
+            "properties": {
+              "check": {
+                "type": "string"
+              },
+              "result": {
+                "enum": [
+                  "no_counter_evidence",
+                  "counter_evidence",
+                  "not_applicable"
+                ]
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "limitations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

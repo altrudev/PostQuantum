@@ -27,13 +27,16 @@
 - [ ] Load rules and classifications from `standards/registry.yaml`.
 
 ## R2 — Claims and evaluator
-- [ ] Claim file format (YAML) and template registry.
-- [ ] Evidence requirement profiles for the first three templates.
-- [ ] Evaluator producing verdicts and gap lists.
-- [ ] Known-good and known-bad fixtures per template.
-- [ ] F3: disproof checks per template (fallbacks, downgrades, alternate endpoints/versions).
-- [ ] F4: next-step command for every gap.
-- [ ] F5: plain-English claim parser that echoes the exact claim evaluated.
+- [x] Claims file (JSON, auto-generated) and template registry.
+- [x] Evidence requirements for four templates (no classical key establishment, uses ML-KEM, uses PQC signatures, negotiates hybrid ML-KEM).
+- [x] `pqdocket check`: automatic claim proposal, evaluation, verdicts and gap lists (schema `verdicts.schema.json`).
+- [x] Known-good and known-bad fixtures per template.
+- [x] F3: disproof checks (key files, build/deploy files, classical-only TLS groups, pre-standard names).
+- [x] F4: next step for every gap.
+- [x] F5: plain-English claims (`pqdocket claim "..."`), echoed back.
+
+- [ ] Exclusion presets (e.g. tests, docs) remembered in the claims file.
+- [ ] Tell code from comments and string tables to cut lexical noise (or rely on CBOM evidence).
 
 ## R3 — Evidence graph
 - [ ] Graph node and edge types; observed vs inferred links.

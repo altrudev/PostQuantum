@@ -1,0 +1,385 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Claims: proposal, the claims file, plain-English input, and evaluation."""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .evidence import (
+    DEFINITE_KE_RULES,
+    POSSIBLE_KE_RULES,
+    Context,
+    Hit,
+    build_files,
+    fallback_groups,
+    kem_providers,
+    key_material,
+    record_ke,
+    record_location,
+    sig_providers,
+)
+from .models import utc_now
+
+CLAIMS_FILE = "pqdocket-claims.json"
+CLAIMS_VERSION = "1.0.0"
+VERDICTS_VERSION = "1.0.0"
+VERDICTS = ("verified", "partial", "unknown", "not_compliant")
+LABELS = {"verified": "Verified", "partial": "Partly shown", "unknown": "Unknown",
+          "not_compliant": "Not met"}
+CBOM_TOOLS = "a language-aware scanner such as CBOMkit or Keylens"
+
+
+class ClaimError(ValueError):
+    """A claim or claims file pqdocket cannot use."""
+
+
+@dataclass
+class Claim:
+    id: str
+    template: str
+    statement: str
+    scope: dict[str, str]
+    source: str = "auto"       # auto | manual
+    enabled: bool = True
+    added_at: str = field(default_factory=utc_now)
+
+
+@dataclass
+class Disproof:
+    check: str
+    result: str                # no_counter_evidence | counter_evidence | not_applicable
+    findings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Verdict:
+    claim_id: str
+    template: str
+    statement: str
+    scope: dict[str, str]
+    verdict: str
+    headline: str
+    evidence: list[str] = field(default_factory=list)
+    missing: list[dict[str, str]] = field(default_factory=list)   # {what, next_step}
+    disproof: list[Disproof] = field(default_factory=list)
+    limitations: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- templates
+
+TEMPLATES = {
+    "no-classical-key-establishment": "{target} has no classical key establishment",
+    "uses-ml-kem": "{target} uses ML-KEM",
+    "uses-pqc-signatures": "{target} uses post-quantum signatures",
+    "negotiates-hybrid-mlkem": "{target} negotiates hybrid ML-KEM",
+}
+KEM_RULES = {"PQC-KEM-001", "PQC-HYB-001"}
+SIG_RULES = {"PQC-SIG-004", "PQC-SIG-005", "PQC-SIG-006"}
+
+
+def make_claim(template: str, target: str, kind: str, source: str = "auto") -> Claim:
+    slug = re.sub(r"[^a-z0-9.:-]+", "-", target.lower()).strip("-") or "target"
+    return Claim(f"{template}@{slug}", template, TEMPLATES[template].format(target=target),
+                 {"kind": kind, "target": target}, source)
+
+
+def propose(ctx: Context) -> list[Claim]:
+    target = ctx.root.name or str(ctx.root)
+    claims = [make_claim("no-classical-key-establishment", target, "folder")]
+    families = {r.algorithm_family for r in ctx.records}
+    if ctx.findings(KEM_RULES | {"PQC-KEM-002"}) or "ML-KEM" in families:
+        claims.append(make_claim("uses-ml-kem", target, "folder"))
+    if ctx.findings(SIG_RULES | {"PQC-SIG-007"}) or families & {"ML-DSA", "SLH-DSA", "Falcon"}:
+        claims.append(make_claim("uses-pqc-signatures", target, "folder"))
+    return claims
+
+
+# ---------------------------------------------------------------- claims file
+
+def load_claims(path: Path) -> list[Claim]:
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text("utf-8"))
+        claims = [Claim(**c) for c in data["claims"]]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ClaimError(f"{path}: not a valid pqdocket claims file ({exc})") from exc
+    for c in claims:
+        problems = [name for name, ok in (
+            ("id", isinstance(c.id, str) and c.id), ("template", c.template in TEMPLATES),
+            ("statement", isinstance(c.statement, str)), ("source", c.source in ("auto", "manual")),
+            ("enabled", isinstance(c.enabled, bool)),
+            ("scope", isinstance(c.scope, dict) and c.scope.get("kind") in ("folder", "endpoint")
+             and isinstance(c.scope.get("target"), str))) if not ok]
+        if problems:
+            raise ClaimError(f"{path}: claim {c.id!r} has invalid {', '.join(problems)} "
+                             "(enabled must be true or false, without quotes)")
+    return claims
+
+
+def save_claims(path: Path, claims: list[Claim]) -> None:
+    data = {"pqdocket_claims_version": CLAIMS_VERSION,
+            "note": "Claims pqdocket checks. Set \"enabled\": false to turn one off; it will not be re-added.",
+            "claims": [asdict(c) for c in claims]}
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def merge(existing: list[Claim], proposed: list[Claim]) -> tuple[list[Claim], list[Claim]]:
+    """Keep every existing claim (including disabled and manual); add new proposals."""
+    known = {c.id for c in existing}
+    added = [c for c in proposed if c.id not in known]
+    return existing + added, added
+
+
+# ---------------------------------------------------------------- plain English
+
+_ENGLISH = [
+    (re.compile(r"^\s*(?P<t>[a-z0-9][\w.-]*\.[a-z]{2,}(?::\d+)?)\s+(?:uses|negotiates|supports|offers)\s+"
+                r"hybrid\s+(?:ml-?kem|pqc?|post-quantum)(?:\s+tls)?\s*\.?\s*$", re.IGNORECASE),
+     "negotiates-hybrid-mlkem", "endpoint"),
+    (re.compile(r"^\s*(?:(?P<t>.+?)\s+(?:has|uses)\s+)?no\s+classical\s+key\s+(?:exchange|establishment|agreement)"
+                r"\s*\.?\s*$", re.IGNORECASE), "no-classical-key-establishment", "folder"),
+    (re.compile(r"^\s*(?:(?P<t>.+?)\s+)?uses?\s+ml-?kem\s*\.?\s*$", re.IGNORECASE), "uses-ml-kem", "folder"),
+    (re.compile(r"^\s*(?:(?P<t>.+?)\s+)?(?:uses?|signs?\s+with)\s+(?:pqc|post-quantum|pq|ml-?dsa|slh-?dsa)"
+                r"\s+signatures?\s*\.?\s*$", re.IGNORECASE), "uses-pqc-signatures", "folder"),
+]
+
+
+def parse_claim(text: str, default_target: str) -> Claim:
+    for pattern, template, kind in _ENGLISH:
+        match = pattern.match(text)
+        if match:
+            target = (match.group("t") or "").strip() or default_target
+            if kind == "endpoint" and ":" not in target:
+                target += ":443"
+            return make_claim(template, target, kind, source="manual")
+    examples = "\n".join(f"  - {t.format(target='<target>')}" for t in TEMPLATES.values())
+    raise ClaimError(f"Could not understand: {text!r}\nSupported claims:\n{examples}\n"
+                     "e.g. pqdocket claim \"api.example.com uses hybrid ML-KEM\"")
+
+
+# ---------------------------------------------------------------- evaluation
+
+def _unique(hits: list[Hit]) -> list[Hit]:
+    """One entry per location; a certain hit wins over a possible one at the same place."""
+    best: dict[str, Hit] = {}
+    for h in hits:
+        if h.location not in best or (h.certain and not best[h.location].certain):
+            best[h.location] = h
+    return list(best.values())
+
+
+def _fmt(hits: list[Hit], limit: int = 5) -> list[str]:
+    out = [f"{h.detail} at {h.location}" for h in hits[:limit]]
+    if len(hits) > limit:
+        out.append(f"... and {len(hits) - limit} more")
+    return out
+
+
+def _lexical(ctx: Context, rule_ids: set[str], certain: bool) -> list[Hit]:
+    return [Hit(f"{f.evidence.path}:{f.evidence.line_start}", f.algorithm_family, certain)
+            for f in ctx.findings(rule_ids)]
+
+
+def _scope_note(ctx: Context) -> str:
+    s = ctx.report.summary
+    note = (f"Scope: {s.files_scanned} files read in {ctx.root.name or ctx.root} at evaluation time; "
+            "does not cover the internals of dependencies, runtime configuration or deployed services.")
+    if ctx.non_code:
+        note += f" {ctx.non_code} documentation, image or licence files were not read."
+    if ctx.dependency_dirs:
+        note += f" Dependency folders not read: {', '.join(ctx.dependency_dirs[:3])}."
+    if ctx.records:
+        note += f" CBOM evidence from {ctx.cbom_tools} is taken as given; pqdocket does not re-run that tool."
+    return note
+
+
+def _coverage_gap(ctx: Context) -> dict[str, str] | None:
+    s = ctx.report.summary
+    if not ctx.coverage_gaps:
+        return None
+    gaps = ctx.gaps
+    examples = "; ".join(gaps[:3]) + (" ..." if len(gaps) > 3 else "")
+    return {"what": f"{s.files_skipped + len(gaps)} item(s) nothing read"
+                    f"{f': {examples}' if examples else ''}",
+            "next_step": "Cover them with a CBOM from " + CBOM_TOOLS + ", or confirm they hold no cryptography"}
+
+
+def _cbom_gap(ctx: Context) -> dict[str, str]:
+    if ctx.records:  # a CBOM was given, but none of its assets point at files in this folder
+        return {"what": "A CBOM describing this folder (the CBOM given points at files that are not here)",
+                "next_step": f"Run {CBOM_TOOLS} on this exact folder and re-run: pqdocket check . --cbom <file>"}
+    return {"what": "Language-aware evidence (pqdocket's own scan is text matching only)",
+            "next_step": f"Run {CBOM_TOOLS} on this folder and re-run: pqdocket check . --cbom <file>"}
+
+
+def _no_classical_ke(claim: Claim, ctx: Context) -> Verdict:
+    v = Verdict(claim.id, claim.template, claim.statement, claim.scope, "unknown", "",
+                limitations=[_scope_note(ctx)])
+    keys, builds = ctx.cached("keys", key_material), ctx.cached("builds", build_files)
+    v.disproof = [
+        Disproof("key files (RSA/EC keys, DH parameters, SSH keys)",
+                 "counter_evidence" if keys else "no_counter_evidence", _fmt(keys)),
+        Disproof("build and deploy files (openssl, ssh-keygen, web server DH/ECDH settings)",
+                 "counter_evidence" if builds else "no_counter_evidence", _fmt(builds)),
+    ]
+    imported = [(r, record_ke(r)) for r in ctx.records]
+    certain = _unique(_lexical(ctx, DEFINITE_KE_RULES, True)
+               + [Hit(record_location(r), f"{r.name} (CBOM)") for r, ke in imported if ke is True]
+               + [h for h in keys + builds if h.certain])
+    taken = {h.location for h in certain}
+    possible = _unique([h for h in _lexical(ctx, POSSIBLE_KE_RULES, False)
+                + [Hit(record_location(r), f"{r.name} (CBOM)", False) for r, ke in imported if ke is False]
+                + [h for h in keys + builds if not h.certain] if h.location not in taken])
+    if certain:
+        v.verdict = "not_compliant"
+        v.headline = f"Classical key establishment found in {len(certain)} place(s)"
+        v.evidence = _fmt(certain + possible)
+        v.missing = [{"what": "Migration of these uses",
+                      "next_step": "Move key exchange to ML-KEM or hybrid X25519MLKEM768, then re-run pqdocket check"}]
+        return v
+    if possible:
+        v.verdict = "unknown"
+        v.headline = f"{len(possible)} place(s) may use classical key establishment (RSA or EC keys)"
+        v.evidence = _fmt(possible)
+        step = ("Review these locations: are they key exchange or signatures?" if ctx.external_cbom else
+                f"Run {CBOM_TOOLS} to tell key exchange from signatures, then: pqdocket check . --cbom <file>")
+        v.missing = [{"what": "Whether these RSA/EC uses are key exchange or signatures", "next_step": step}]
+        return v
+    gaps = [g for g in (None if ctx.external_cbom else _cbom_gap(ctx), _coverage_gap(ctx)) if g]
+    v.evidence = [f"No classical key establishment in {ctx.report.summary.files_scanned} scanned files"]
+    if ctx.external_cbom:
+        v.evidence.append(f"No classical key establishment in {len(ctx.records)} CBOM assets from {ctx.cbom_tools} "
+                          f"({len(ctx.usable_records)} point at files in this folder)")
+    v.evidence.append("Disproof checks found no counter-evidence")
+    if gaps:
+        v.verdict, v.missing = "partial", gaps
+        v.headline = "No classical key establishment found, but the evidence is incomplete"
+    else:
+        v.verdict = "verified"
+        v.headline = "No classical key establishment, confirmed by scan, CBOM and disproof checks"
+    return v
+
+
+def _uses_pqc(claim: Claim, ctx: Context, *, kind: str) -> Verdict:
+    kem = kind == "kem"
+    name = "ML-KEM" if kem else "post-quantum signatures"
+    rules = KEM_RULES if kem else SIG_RULES
+    families = {"ML-KEM"} if kem else {"ML-DSA", "SLH-DSA", "Falcon"}
+    pre_rule, pre_name = ("PQC-KEM-002", "Kyber") if kem else ("PQC-SIG-007", "Dilithium")
+    v = Verdict(claim.id, claim.template, claim.statement, claim.scope, "unknown", "",
+                limitations=[_scope_note(ctx)])
+
+    lexical = _lexical(ctx, rules, False)
+    cbom = [Hit(record_location(r), f"{r.name} (CBOM)") for r in ctx.usable_records
+            if r.algorithm_family in families]
+    providers = ctx.cached("kem_providers" if kem else "sig_providers",
+                           kem_providers if kem else sig_providers)
+    pre = _lexical(ctx, {pre_rule}, True)
+    v.disproof = [Disproof(f"pre-standard {pre_name} names (not interoperable with the final standard)",
+                           "counter_evidence" if pre else "no_counter_evidence", _fmt(pre))]
+    fallback: list[Hit] = []
+    if kem:
+        fallback = ctx.cached("fallback", fallback_groups)
+        v.disproof.append(Disproof("TLS group lists offering only classical groups",
+                                   "counter_evidence" if fallback else "no_counter_evidence", _fmt(fallback)))
+    cbom_families = {r.algorithm_family for r in ctx.usable_records}
+    has_draft = bool(ctx.findings({"PQC-SIG-006"})) or "Falcon" in cbom_families
+    has_final = bool(ctx.findings({"PQC-SIG-004", "PQC-SIG-005"})) or bool(cbom_families & {"ML-DSA", "SLH-DSA"})
+    draft_only = not kem and has_draft and not has_final
+
+    if not lexical and not cbom:
+        v.verdict = "not_compliant" if pre else "unknown"
+        v.headline = (f"Only pre-standard {pre_name} found, not {name}" if pre
+                      else f"No evidence of {name}")
+        v.evidence = _fmt(pre)
+        v.missing = [{"what": f"Use of {name}",
+                      "next_step": f"Migrate to the final standard ({'FIPS 203' if kem else 'FIPS 204/205'})"}]
+        return v
+    v.evidence = _fmt(cbom + lexical) + _fmt(providers, 3)
+    gaps = []
+    if not cbom:
+        gaps.append(_cbom_gap(ctx))
+    if not providers:
+        gaps.append({"what": f"A {name} provider in the dependency files",
+                     "next_step": "Add or pin the library that implements it (e.g. liboqs, BouncyCastle, "
+                                  "@noble/post-quantum, Go 1.24+ crypto/mlkem)"})
+    if draft_only:
+        gaps.append({"what": "A final standard: FN-DSA (FIPS 206) is still a draft",
+                     "next_step": "Track FIPS 206, or add ML-DSA (FIPS 204) or SLH-DSA (FIPS 205)"})
+    if pre or fallback:
+        gaps.append({"what": "Counter-evidence from disproof checks (see below)",
+                     "next_step": "Remove pre-standard names and classical-only fallbacks, or document why they remain"})
+    if gaps:
+        v.verdict, v.missing = "partial", gaps
+        v.headline = f"{name} referenced, not yet fully shown"
+    else:
+        v.verdict = "verified"
+        v.headline = f"{name} in use, confirmed by CBOM, provider and disproof checks"
+    return v
+
+
+def _hybrid_endpoint(claim: Claim, ctx: Context) -> Verdict:
+    host = claim.scope.get("target", "<host:443>")
+    return Verdict(
+        claim.id, claim.template, claim.statement, claim.scope, "unknown",
+        "Needs an observed TLS handshake; pqdocket can't collect one yet",
+        missing=[{"what": f"A TLS handshake with {host} showing X25519MLKEM768 negotiated",
+                  "next_step": f"pqdocket collect tls {host} (planned, R5). Until then: "
+                               f"openssl s_client -connect {host} -groups X25519MLKEM768 "
+                               "(OpenSSL 3.5+) shows the negotiated group"}],
+        disproof=[Disproof("classical-only fallback on the endpoint", "not_applicable",
+                           ["Runs with the TLS collector (R5)"])],
+        limitations=["Scope: one endpoint on one date; says nothing about other endpoints or signatures."])
+
+
+EVALUATORS = {
+    "no-classical-key-establishment": _no_classical_ke,
+    "uses-ml-kem": lambda c, ctx: _uses_pqc(c, ctx, kind="kem"),
+    "uses-pqc-signatures": lambda c, ctx: _uses_pqc(c, ctx, kind="sig"),
+    "negotiates-hybrid-mlkem": _hybrid_endpoint,
+}
+
+
+def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
+    verdicts = []
+    for claim in claims:
+        if not claim.enabled:
+            continue
+        if claim.template not in EVALUATORS:
+            raise ClaimError(f"Unknown claim template {claim.template!r} in claim {claim.id}")
+        here = ctx.root.name or str(ctx.root)
+        if claim.scope.get("kind") == "folder" and claim.scope.get("target") != here:
+            verdicts.append(Verdict(
+                claim.id, claim.template, claim.statement, claim.scope, "unknown",
+                f"This claim is about {claim.scope.get('target')!r}, but the folder checked is {here!r}",
+                missing=[{"what": f"Evidence from {claim.scope.get('target')!r} itself",
+                          "next_step": f"Run pqdocket check in the {claim.scope.get('target')!r} project folder, "
+                                       "or remove this claim from the claims file"}],
+                limitations=["Not evaluated: claim target and checked folder differ."]))
+            continue
+        verdicts.append(EVALUATORS[claim.template](claim, ctx))
+    s = ctx.report.summary
+    counts = {k: sum(v.verdict == k for v in verdicts) for k in VERDICTS}
+    return {
+        "schema_version": VERDICTS_VERSION,
+        "tool": {"name": "pqdocket", "version": __version__},
+        "evaluated_at": utc_now(),
+        "target": str(ctx.root),
+        "signed": False,
+        "signing_note": "Unsigned. Signing is opt-in and done with your own key (planned, R4).",
+        "inputs": {
+            "scan_schema_version": ctx.report.schema_version,
+            "files_scanned": s.files_scanned, "files_skipped": s.files_skipped,
+            "files_not_scanned": s.files_not_scanned,
+            "cbom_sources": [{"path": src.path, "sha256": src.sha256, "tools": list(src.tools)}
+                             for src in ctx.cbom_sources],
+            "cbom_errors": ctx.cbom_errors,
+        },
+        "summary": counts,
+        "verdicts": [asdict(v) for v in verdicts],
+    }

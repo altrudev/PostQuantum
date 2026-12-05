@@ -17,7 +17,13 @@
 ## R1 CBOM interop  (specs/r1-cbom.md)
 - [x] Classifier, importer, exporter, inventory schema - check: tests/test_cbom.py
 - [x] Real fixtures (CBOMkit, CycloneDX examples) - check: tests/fixtures/cbom/README.md
-- [ ] Tag v0.2.0 after merge
+- [x] Tag v0.2.1 (v0.2.0 superseded)
+
+## R2 automatic check  (specs/r2-check.md)
+- [x] Evidence gathering + disproof checks - check: tests/test_check.py
+- [x] Claims file, plain-English claims, CLI - check: tests/test_check.py
+- [x] Independent review (11 findings, all fixed with tests)
+- [ ] Merge, tag v0.3.0
 
 ## Backlog
 - Load rules from standards/registry.yaml
