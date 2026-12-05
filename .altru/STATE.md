@@ -12,10 +12,13 @@ R0 foundation nearly done. Licensed (Apache-2.0 code, CC BY 4.0 docs/registry). 
 - Oversized files now counted as skipped.
 
 ## Next
-1. Add CI workflow (pytest, ruff, mypy) and validate reports against the JSON schema.
+1. Pick the new CLI/product name, then add CI (pytest, ruff, mypy) to close R0.
+2. R1: CycloneDX CBOM import/export.
 
 ## Gotchas
-- Repo About (description/topics) can't be set from a chat session; set it on GitHub directly.
+- Direction changed 2026-12-05: assurance layer, not a scanner. Read docs/PRODUCT_SPEC.md and docs/ROADMAP.md first.
+- `pqcheck` is taken on PyPI; `shorline` too (both PQC scanners).
+- Repo About/settings: chat sandbox proxy blocks settings writes; use gh on the VPS (signed in as altrudev).
 - Private vulnerability reporting is off, but SECURITY.md refers to it.
 - Rules are hardcoded in rules.py; standards/registry.yaml is not loaded by code yet.
 - Files with unlisted extensions (Dockerfile, .pem, .env) are not scanned or counted.

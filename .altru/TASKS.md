@@ -7,6 +7,10 @@
 - [ ] Schema validation of reports in CI
 - [ ] Enable GitHub private vulnerability reporting
 
+## Repositioning
+- [x] Rewrite spec, roadmap, backlog, architecture around assurance layer
+- [ ] Choose new CLI/product name and rename package
+
 ## Backlog
 - Load rules from standards/registry.yaml
 - Count files with unlisted extensions in the report
