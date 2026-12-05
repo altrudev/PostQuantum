@@ -51,6 +51,8 @@ def test_hybrid_key_exchange_detected(line: str) -> None:
     found = ids(line)
     assert "PQC-HYB-001" in found
     assert "PQC-KEYEX-002" not in found  # hybrid is the migration target, not a classical finding
+    hybrid = next(r for r in rules_for_line(line) if r.rule_id == "PQC-HYB-001")
+    assert hybrid.quantum_relevance == "hybrid_pqc"
 
 
 @pytest.mark.parametrize("line,rule_id", [
@@ -77,6 +79,10 @@ def test_pre_standard_pqc_names_detected(line: str, rule_id: str) -> None:
     ("namedCurve: 'P-256'", "PQC-EC-001"),
     ("ec.generate_private_key(ec.SECP256R1())", "PQC-EC-001"),
     ("hash = SHA2-256", "PQC-HASH-001"),
+    ('Signature.getInstance("SHA256withRSA")', "PQC-KEYEX-001"),
+    ('Signature.getInstance("SHA384withECDSA")', "PQC-SIG-001"),
+    ('Signature.getInstance("SHA1withDSA")', "PQC-SIG-003"),
+    ("RSAPublicKey pub = (RSAPublicKey) kp.getPublic();", "PQC-KEYEX-001"),
 ])
 def test_common_real_world_signals(line: str, rule_id: str) -> None:
     assert rule_id in ids(line)
@@ -88,6 +94,7 @@ def test_ecdhe_is_not_finite_field_dh() -> None:
 
 @pytest.mark.parametrize("line", [
     "aesthetic = True", "commit_sha1 = x", "PARSA_CONFIG = 1", "PS4 = console", "P-2560 part",
+    "withdrawal = 3", "bandwidthRSAC = 1",
 ])
 def test_lookalikes_do_not_match(line: str) -> None:
     assert not rules_for_line(line)
