@@ -15,7 +15,7 @@ Claim templates and evidence requirement profiles; verdict states; gap reports. 
 Graph of assets, records, claims, evidence, and verdicts; stable fingerprints across line movement; verdict diffs between scans and releases; regression flags. Exit: inferred links never shown as observed; verdict changes always explained.
 
 ## R4 — Signed evidence records
-Content-hashed verdict bundles with a detached signature, verifiable offline. Evaluate interoperable formats (e.g. in-toto/DSSE attestations) and a post-quantum signature option (ML-DSA) for the records themselves. Exit: third-party verification without PostQuantum installed; tampering detected in tests.
+Content-hashed verdict bundles with a detached signature made with the operator's own key (never a key held by the PostQuantum authors), verifiable offline. Evaluate interoperable formats (e.g. in-toto/DSSE attestations) and a post-quantum signature option (ML-DSA) for the records themselves. Exit: third-party verification without PostQuantum installed; tampering detected in tests.
 
 ## R5 — Deployment evidence collectors
 Authorized, bounded collectors that produce evidence for deployment-scope claims: TLS and SSH handshake observation (negotiated groups and signature algorithms), certificate metadata. Exit: explicit allowlist; non-invasive probes; scope recorded in every evidence item.

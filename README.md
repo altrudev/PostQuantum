@@ -54,6 +54,9 @@ CBOM import/export; claims and assurance evaluator; signed evidence records; CI;
 
 Verify current authoritative publication/revision status before making normative or compliance claims.
 
+## Who vouches for a verdict
+You do. Evidence records are signed with your own key and state what *you* evaluated. PostQuantum's authors and ALTRU.dev never sign, review, or vouch for anyone's verdicts and are not an auditor or certification body. See [LICENSING.md](LICENSING.md).
+
 ## Security
 Reports may contain sensitive paths and source excerpts. Treat them as confidential. Never scan systems without authorization. Do not commit secrets, private keys, or unredacted production reports.
 

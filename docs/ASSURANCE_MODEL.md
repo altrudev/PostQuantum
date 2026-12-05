@@ -23,6 +23,9 @@ Require provider and version, parameter set, reachable application/protocol call
 ## Decision rules
 Missing data never defaults to secure. Conflicts remain visible. Standard name does not prove conformance. Library capability does not prove runtime use. Unit tests do not prove deployment configuration. Every assurance statement lists scope, evidence, date, and limitations.
 
+## Who signs and who vouches
+PostQuantum is a tool, not a verifier. The organization that runs it signs its own evidence records with its own key. That signature means "we ran this evaluation, with these inputs and tool versions, on this date, and the record has not changed since". It is not an endorsement by the PostQuantum authors or ALTRU.dev, who never sign, review, or vouch for anyone's verdicts and do not act as an auditor, assessor, or certification body. Anyone relying on a record (customer, auditor, regulator) relies on the organization that signed it, and can re-run the evaluation to check it.
+
 ## First claim templates (R2)
 Each template names its scope and the evidence required for `verified`. Anything less yields `partial` or `unknown`, with the missing items listed.
 

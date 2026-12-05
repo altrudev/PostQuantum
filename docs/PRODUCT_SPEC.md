@@ -24,7 +24,7 @@ Security and platform engineers proving migration progress; product security tea
 - **Claim**: a precise statement about a named asset, version, and scope, written from a template (e.g. `negotiates-hybrid-mlkem`, `no-classical-key-transport`, `code-signing-uses-mldsa`).
 - **Evidence requirement profile**: the evidence a claim template needs before it can be `verified` (see ASSURANCE_MODEL.md).
 - **Verdict**: `verified`, `partial`, `unknown`, `not_compliant`, or `detected`, with the evidence used, the evidence missing, and limitations.
-- **Evidence record**: the verdict plus its inputs, content-hashed and signed.
+- **Evidence record**: the verdict plus its inputs, content-hashed and signed by the organization that ran the evaluation (never by the PostQuantum authors).
 
 ## Workflows
 1. Import inventories: CycloneDX CBOMs from external tools, plus the built-in scanner.
@@ -52,4 +52,4 @@ Deterministic verdicts for unchanged inputs, rules, and profiles; explainable ou
 Share of claims reaching a definite verdict; accuracy of verdicts on expert-reviewed fixtures; actionability of gap lists; interoperability with external CBOM tools; time to answer an audit question with a verifiable record.
 
 ## Boundaries
-No blanket readiness score; no certification or whole-system quantum-safe claim; no quantum-computer timeline prediction; no inference of runtime use from lexical matches; no attempt to out-scan dedicated discovery tools.
+PostQuantum is a tool; its authors are not a verifier, auditor, or certification body and never sign or vouch for users' verdicts. No blanket readiness score; no certification or whole-system quantum-safe claim; no quantum-computer timeline prediction; no inference of runtime use from lexical matches; no attempt to out-scan dedicated discovery tools.

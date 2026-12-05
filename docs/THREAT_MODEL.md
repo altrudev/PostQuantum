@@ -16,6 +16,7 @@ Filesystem to scanner; scanner to report; CI runner to Git provider; future API 
 | Compromised CI token | Repository compromise | Read-only least privilege and short-lived credentials |
 | Malicious endpoint | Probe abuse | Explicit allowlist, bounded non-invasive probes |
 | Report tampering | Invalid audit evidence | Content hashes; signed attestations in later release |
+| Implied endorsement by tool authors | Users or third parties treat a verdict as vouched for by the project | Records signed only with the operator's key; authors never sign verdicts; disclaimer in every record |
 | Misleading readiness claim | Unsafe decisions | Scoped claims, evidence requirements, no blanket score |
 
 ## Requirements
