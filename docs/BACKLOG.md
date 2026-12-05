@@ -14,8 +14,8 @@
 - [x] Tighten report schema (types, enums) and validate reports in CI.
 - [x] Report files with unlisted extensions as not scanned.
 - [x] Rename CLI and package to `pqdocket` (`pqcheck` is taken on PyPI).
-- [ ] Enable GitHub private vulnerability reporting (referenced by SECURITY.md).
-- [ ] Cut first release `v0.1.0`.
+- [x] Enable GitHub private vulnerability reporting (referenced by SECURITY.md).
+- [x] Cut first release `v0.1.0`.
 
 ## R1 — Interoperability
 - [ ] CycloneDX CBOM importer with provenance.
