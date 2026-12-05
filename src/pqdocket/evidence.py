@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Evidence gathering for claims: scan, imported CBOMs, and disproof checks.
 
-Disproof checks look where the lexical scan does not: key files, build and
-deploy files, TLS group lists and dependency manifests.
+One walk of the target records every file and everything left out (symlinks, unreadable
+folders, dependency folders, pqdocket's own outputs), so nothing drops out silently.
+Disproof checks look where the main scan is weakest: key files, build and deploy files,
+TLS group lists and dependency manifests.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -14,12 +18,16 @@ from pathlib import Path
 from .cbom import CbomError, load_cbom
 from .inventory import InventoryRecord, SourceDocument
 from .models import Finding, ScanReport
-from .scanner import EXTENSIONS, SKIP_DIRS, scan_path
+from .scanner import EXTENSIONS, scan_path
 
-MAX_TEXT_BYTES = 1_000_000
+MAX_TEXT_BYTES = 2_000_000
+MAX_MARKER_BYTES = 5_000_000
 CBOM_NAME = re.compile(r"(cbom|\.cdx|bom)[^/]*\.json$", re.IGNORECASE)
-# pqdocket's own outputs repeat crypto names and must never count as evidence.
-OWN_OUTPUT = re.compile(r"^(?:pqdocket-.*|pqc-report.*|release-evidence)\.json$", re.IGNORECASE)
+
+# Folders never read: version control and tool caches (not project content).
+IGNORED_DIRS = {".git", ".hg", ".svn", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+# Folders holding third-party dependencies: out of scope, but always named in the limits.
+DEPENDENCY_DIRS = {"node_modules", ".venv", "venv", "vendor", "site-packages"}
 
 # Lexical rules that show classical key establishment for certain, or only possibly
 # (RSA and named curves are also used for signatures).
@@ -28,6 +36,18 @@ POSSIBLE_KE_RULES = {"PQC-KEYEX-001", "PQC-EC-001"}
 KE_PRIMITIVES = {"key-agree", "kem", "pke"}
 KE_FAMILIES = {"RSAES-OAEP", "RSAES-PKCS1", "ECDH", "FFDH", "ECIES", "MQV", "X3DH", "ElGamal"}
 SHOR = "vulnerable_to_large_scale_shor"
+
+NON_CODE_SUFFIXES = {".md", ".rst", ".txt", ".adoc", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+                     ".webp", ".pdf", ".csv", ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".mp4", ".wav"}
+NON_CODE_NAMES = re.compile(r"^(?:LICEN[CS]E|NOTICE|COPYING|AUTHORS|CHANGELOG|CONTRIBUTORS|\.gitignore|"
+                            r"\.gitattributes|\.editorconfig)(?:\..*)?$", re.IGNORECASE)
+KEY_FILE_SUFFIXES = {".pem", ".key", ".crt", ".cer", ".pub", ".asc"}
+KEY_FILE_NAMES = {"authorized_keys", "known_hosts", "id_rsa", "id_ecdsa", "id_dsa"}
+BUILD_FILE = re.compile(r"^(?:Dockerfile.*|Containerfile|Makefile|.*\.mk|\.env.*|.*\.service|Procfile|"
+                        r".*\.sh|.*\.conf|.*\.ya?ml|Jenkinsfile|Vagrantfile)$", re.IGNORECASE)
+MANIFEST = re.compile(r"^(?:requirements.*\.txt|pyproject\.toml|setup\.cfg|Pipfile|package\.json|"
+                      r"go\.mod|Cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|.*\.csproj|Gemfile|"
+                      r"composer\.json)$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -43,42 +63,130 @@ class Context:
     root: Path
     report: ScanReport
     cbom_sources: list[SourceDocument]
-    records: list[InventoryRecord]          # from CBOMs produced by other tools
+    records: list[InventoryRecord]            # all assets from other tools' CBOMs
+    usable_records: list[InventoryRecord]     # those whose occurrences point at files here
     cbom_errors: list[str]
+    files: list[Path]                         # every file considered (after exclusions)
+    uncovered: list[str]                      # things nothing read: unknown types, symlinks, ...
+    dependency_dirs: list[str]
+    non_code: int
     excluded: frozenset[Path] = frozenset()
-    uncovered: list[str] = field(default_factory=list)   # possibly-code files nothing read
-    non_code: int = 0                                     # docs, images, licences: skipped by design
+    unread: set[str] = field(default_factory=set)      # files a check could not read
     _cache: dict[str, list[Hit]] = field(default_factory=dict)
 
     @property
     def external_cbom(self) -> bool:
-        return bool(self.records)
+        """True only if another tool's CBOM describes files that exist in this folder."""
+        return bool(self.usable_records)
+
+    @property
+    def cbom_tools(self) -> str:
+        names = sorted({t for s in self.cbom_sources for t in s.tools if not t.startswith("pqdocket")})
+        return ", ".join(names) or "an unidentified tool"
+
+    @property
+    def gaps(self) -> list[str]:
+        return sorted(set(self.uncovered) | self.unread)
 
     @property
     def coverage_gaps(self) -> int:
-        return self.report.summary.files_skipped + len(self.uncovered)
+        return self.report.summary.files_skipped + len(self.gaps)
 
     def findings(self, rule_ids: set[str]) -> list[Finding]:
         return [f for f in self.report.findings if f.rule_id in rule_ids]
 
-    def cached(self, key: str, fn: Callable[[Path, frozenset[Path]], list[Hit]]) -> list[Hit]:
+    def rel(self, path: Path) -> str:
+        return str(path.relative_to(self.root)) if self.root.is_dir() else path.name
+
+    def read(self, path: Path) -> str:
+        """File text for a check; files too big or unreadable become coverage gaps."""
+        try:
+            if path.stat().st_size <= MAX_TEXT_BYTES:
+                return path.read_text("utf-8", errors="replace")
+        except OSError:
+            pass
+        self.unread.add(f"{self.rel(path)} (not readable or larger than {MAX_TEXT_BYTES // 1_000_000} MB)")
+        return ""
+
+    def cached(self, key: str, fn: Callable[[Context], list[Hit]]) -> list[Hit]:
         if key not in self._cache:
-            self._cache[key] = fn(self.root, self.excluded)
+            self._cache[key] = fn(self)
         return self._cache[key]
+
+
+# ---------------------------------------------------------------- gathering
+
+def _is_own_output(path: Path) -> bool:
+    """pqdocket's own JSON outputs, recognised by content, never by file name alone."""
+    try:
+        if path.stat().st_size > MAX_MARKER_BYTES:
+            return False
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    for key in ("tool", "scanner", "generator"):
+        if isinstance(data.get(key), dict) and data[key].get("name") == "pqdocket":
+            return True
+    if "pqdocket_claims_version" in data or data.get("record_type") == "pqdocket-release-evidence":
+        return True
+    meta = data.get("metadata")
+    tools = meta.get("tools") if isinstance(meta, dict) else None
+    comps = tools.get("components") if isinstance(tools, dict) else None
+    return isinstance(comps, list) and any(isinstance(c, dict) and c.get("name") == "pqdocket" for c in comps)
+
+
+def _walk(root: Path) -> tuple[list[Path], list[str], list[str]]:
+    """All regular files, plus what was left out (symlinks, unreadable folders) and dependency folders."""
+    if root.is_file():
+        return [root], [], []
+    files: list[Path] = []
+    left_out: list[str] = []
+    deps: list[str] = []
+
+    def unreadable(err: OSError) -> None:
+        left_out.append(f"{err.filename} (folder not readable)")
+
+    for current, dirs, names in os.walk(root, onerror=unreadable):
+        here = Path(current)
+        keep = []
+        for d in sorted(dirs):
+            full = here / d
+            if d in IGNORED_DIRS:
+                continue
+            if d in DEPENDENCY_DIRS:
+                deps.append(str(full.relative_to(root)))
+            elif full.is_symlink():
+                left_out.append(f"{full.relative_to(root)} (symlinked folder, not followed)")
+            else:
+                keep.append(d)
+        dirs[:] = keep
+        for n in sorted(names):
+            full = here / n
+            if full.is_symlink():
+                left_out.append(f"{full.relative_to(root)} (symlink, not followed)")
+            elif full.is_file():
+                files.append(full)
+    return files, left_out, deps
 
 
 def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
            exclude_globs: list[str] | None = None) -> Context:
-    """Scan `root`, import CBOMs found in it (plus `extra_cboms`), keep both apart.
+    """Scan `root`, import CBOMs found in its top folder (plus `extra_cboms`), keep both apart.
 
-    `exclude_globs` are patterns relative to `root` (e.g. "tests/**") left out of every check.
+    `exclude`: exact paths left out (claims file, output file). `exclude_globs`: patterns relative
+    to `root` (e.g. "tests/**") left out of every check.
     """
     root = root.expanduser().resolve()
+    files, left_out, deps = _walk(root)
+    excluded = {p.resolve() for p in exclude}
     if exclude_globs and root.is_dir():
-        exclude = set(exclude) | {p for g in exclude_globs for p in root.glob(g) if p.is_file()}
-    found = _discover_cboms(root) if root.is_dir() else []
-    sources, records, errors, cbom_paths = [], [], [], []
-    for path in [*found, *extra_cboms]:
+        excluded |= {p.resolve() for g in exclude_globs for p in root.glob(g) if p.is_file()}
+
+    sources, records, errors = [], [], []
+    candidates = [p for p in files if p.parent == root and CBOM_NAME.search(p.name)] if root.is_dir() else []
+    for path in [*candidates, *extra_cboms]:
         try:
             source, recs = load_cbom(path)
         except CbomError as exc:
@@ -86,139 +194,125 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
                 raise
             errors.append(str(exc))
             continue
-        cbom_paths.append(path.resolve())
+        excluded.add(path.resolve())
+        if any(t.startswith("pqdocket") for t in source.tools):
+            continue  # pqdocket's own CBOM repeats the lexical scan: not independent evidence
         sources.append(source)
-        # pqdocket's own CBOMs repeat the lexical scan; only other tools add evidence.
-        if not any(t.startswith("pqdocket") for t in source.tools):
-            records.extend(recs)
-    own = [p for p in _walk(root, frozenset()) if OWN_OUTPUT.match(p.name)] if root.is_dir() else []
-    excluded = frozenset({*(p.resolve() for p in [*exclude, *own]), *cbom_paths})
-    report = scan_path(root, exclude=excluded)
-    uncovered, non_code = _coverage(root, excluded)
-    return Context(root, report, sources, records, errors, excluded, uncovered, non_code)
+        records.extend(recs)
 
+    excluded |= {p.resolve() for p in files if p.suffix.lower() == ".json" and _is_own_output(p)}
+    files = [p for p in files if p.resolve() not in excluded]
 
-NON_CODE_SUFFIXES = {".md", ".rst", ".txt", ".adoc", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
-                     ".webp", ".pdf", ".csv", ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".mp4", ".wav"}
-NON_CODE_NAMES = re.compile(r"^(?:LICEN[CS]E|NOTICE|COPYING|AUTHORS|CHANGELOG|CONTRIBUTORS|\.gitignore|"
-                            r"\.gitattributes|\.editorconfig)(?:\..*)?$", re.IGNORECASE)
+    # Build files, manifests and key files get the full crypto rules too, not just their own patterns.
+    include = frozenset(p.resolve() for p in files if p.suffix.lower() not in EXTENSIONS and (
+        BUILD_FILE.match(p.name) or MANIFEST.match(p.name) or p.name in KEY_FILE_NAMES))
+    report = scan_path(root, exclude=frozenset(excluded), include=include,
+                       skip_dirs=IGNORED_DIRS | DEPENDENCY_DIRS)
 
-
-def _coverage(root: Path, excluded: frozenset[Path]) -> tuple[list[str], int]:
-    """Files the scan did not read: which ones might hold code nobody looked at."""
-    if root.is_file():
-        return ([] if root.suffix.lower() in EXTENSIONS else [root.name]), 0
-    uncovered, non_code = [], 0
-    for p in _walk(root, excluded):
-        if p.suffix.lower() in EXTENSIONS:
+    uncovered = list(left_out)
+    non_code = 0
+    for p in files:
+        suffix = p.suffix.lower()
+        if suffix in EXTENSIONS or p.resolve() in include or suffix in KEY_FILE_SUFFIXES:
             continue
-        if (MANIFEST.match(p.name) or BUILD_FILE.match(p.name) or p.name in KEY_FILE_NAMES
-                or p.suffix.lower() in KEY_FILE_SUFFIXES - {""}):
-            continue  # read by the disproof and provider checks
-        if p.suffix.lower() in NON_CODE_SUFFIXES or NON_CODE_NAMES.match(p.name):
+        if suffix in NON_CODE_SUFFIXES or NON_CODE_NAMES.match(p.name):
             non_code += 1
+        else:
+            uncovered.append(str(p.relative_to(root)) if root.is_dir() else p.name)
+
+    usable = [r for r in records if _points_here(root, r)]
+    return Context(root, report, sources, records, usable, errors, files, uncovered, deps, non_code,
+                   frozenset(excluded))
+
+
+def _points_here(root: Path, record: InventoryRecord) -> bool:
+    base = root if root.is_dir() else root.parent
+    for o in record.occurrences:
+        location = Path(o.location)
+        candidate = location if location.is_absolute() else (base / location).resolve()
+        try:
+            candidate.relative_to(base)
+        except ValueError:
             continue
-        uncovered.append(_rel(root, p))
-    return sorted(uncovered), non_code
+        if candidate.is_file():
+            return True
+    return False
 
 
-def _walk(root: Path, excluded: frozenset[Path]) -> list[Path]:
-    if root.is_file():
-        return [root]
-    return [p for p in root.rglob("*")
-            if p.is_file() and not p.is_symlink() and p.resolve() not in excluded
-            and not any(part in SKIP_DIRS for part in p.relative_to(root).parts[:-1])]
-
-
-def _discover_cboms(root: Path) -> list[Path]:
-    """CBOMs in the top folder only, so test fixtures deeper down are not taken as evidence."""
-    return sorted(p for p in root.iterdir()
-                  if p.is_file() and CBOM_NAME.search(p.name) and not OWN_OUTPUT.match(p.name))
-
-
-def _read(path: Path, limit: int = MAX_TEXT_BYTES) -> str:
-    try:
-        if path.stat().st_size > limit:
-            return ""
-        return path.read_text("utf-8", errors="replace")
-    except OSError:
-        return ""
-
-
-def _rel(root: Path, path: Path) -> str:
-    return str(path.relative_to(root)) if root.is_dir() else path.name
-
-
-def _grep(root: Path, files: list[Path], patterns: list[tuple[re.Pattern[str], str, bool]]) -> list[Hit]:
+def _grep(ctx: Context, files: list[Path], patterns: list[tuple[re.Pattern[str], str, bool]]) -> list[Hit]:
     hits = []
     for path in files:
-        for number, line in enumerate(_read(path).splitlines(), 1):
+        for number, line in enumerate(ctx.read(path).splitlines(), 1):
             for pattern, label, certain in patterns:
                 if pattern.search(line):
-                    hits.append(Hit(f"{_rel(root, path)}:{number}", label, certain))
+                    hits.append(Hit(f"{ctx.rel(path)}:{number}", label, certain))
     return hits
 
 
 # ---------------------------------------------------------------- disproof checks
 
-KEY_FILE_SUFFIXES = {".pem", ".key", ".crt", ".cer", ".pub", ".asc", ""}
-KEY_FILE_NAMES = {"authorized_keys", "known_hosts", "id_rsa", "id_ecdsa", "id_dsa"}
 KEY_PATTERNS = [
     (re.compile(r"-----BEGIN (?:X9\.42 )?DH PARAMETERS-----"), "Diffie-Hellman parameters", True),
     (re.compile(r"-----BEGIN RSA (?:PRIVATE|PUBLIC) KEY-----"), "RSA key", False),
     (re.compile(r"-----BEGIN EC (?:PRIVATE KEY|PARAMETERS)-----"), "EC key", False),
     (re.compile(r"-----BEGIN (?:ENCRYPTED )?PRIVATE KEY-----"), "private key (algorithm not shown)", False),
+    (re.compile(r"-----BEGIN PUBLIC KEY-----"), "public key (algorithm not shown)", False),
+    (re.compile(r"-----BEGIN OPENSSH PRIVATE KEY-----"), "OpenSSH private key (type not shown)", False),
     (re.compile(r"\bssh-rsa AAAA"), "SSH RSA key", False),
     (re.compile(r"\becdsa-sha2-nistp\d+ AAAA"), "SSH ECDSA key", False),
 ]
 
 
-def key_material(root: Path, excluded: frozenset[Path]) -> list[Hit]:
-    files = [p for p in _walk(root, excluded)
-             if p.suffix.lower() in KEY_FILE_SUFFIXES or p.name in KEY_FILE_NAMES]
-    return _grep(root, files, KEY_PATTERNS)
+def key_material(ctx: Context) -> list[Hit]:
+    files = [p for p in ctx.files if p.suffix.lower() in KEY_FILE_SUFFIXES or p.name in KEY_FILE_NAMES
+             or (p.suffix == "" and not BUILD_FILE.match(p.name))]
+    hits = _grep(ctx, files, KEY_PATTERNS)
+    found = {h.location.rsplit(":", 1)[0] for h in hits}
+    # A conventionally named key file is evidence even if its format isn't recognised.
+    hits += [Hit(ctx.rel(p), "key file (format not recognised)", False)
+             for p in ctx.files if p.name in KEY_FILE_NAMES and ctx.rel(p) not in found]
+    return hits
 
 
-BUILD_FILE = re.compile(r"^(?:Dockerfile.*|Containerfile|Makefile|.*\.mk|\.env.*|.*\.service|Procfile|"
-                        r".*\.sh|.*\.conf|.*\.ya?ml|Jenkinsfile|Vagrantfile)$", re.IGNORECASE)
 BUILD_PATTERNS = [
     (re.compile(r"\bopenssl\s+dhparam\b"), "openssl dhparam (DH parameters)", True),
     (re.compile(r"\bssl_dhparam\b"), "web server DH parameters (ssl_dhparam)", True),
     (re.compile(r"\bssl_ecdh_curve\b"), "web server ECDH curve setting (ssl_ecdh_curve)", True),
     (re.compile(r"\bopenssl\s+ecparam\b"), "openssl ecparam (EC key generation)", False),
-    (re.compile(r"\bgenpkey\b.*-algorithm\s+(?:DH|DHX|X25519|X448)\b", re.IGNORECASE), "openssl genpkey DH/X25519", True),
-    (re.compile(r"\bopenssl\s+genrsa\b|\bgenpkey\b.*-algorithm\s+RSA\b", re.IGNORECASE), "RSA key generation", False),
+    (re.compile(r"\bgenpkey\b.*-algorithm\s+(?:DH|DHX|X25519|X448)\b", re.IGNORECASE),
+     "openssl genpkey DH/X25519", True),
+    (re.compile(r"\bopenssl\s+genrsa\b|\bgenpkey\b.*-algorithm\s+RSA\b", re.IGNORECASE),
+     "RSA key generation", False),
     (re.compile(r"\bssh-keygen\b.*-t\s*(?:rsa|ecdsa|dsa)\b", re.IGNORECASE), "ssh-keygen RSA/ECDSA/DSA key", False),
-    (re.compile(r"\bopenssl\s+req\b.*-newkey\s+(?:rsa|ec)\b", re.IGNORECASE), "certificate request with RSA/EC key", False),
+    (re.compile(r"\bopenssl\s+req\b.*-newkey\s+(?:rsa|ec)\b", re.IGNORECASE),
+     "certificate request with RSA/EC key", False),
 ]
 
 
-def build_files(root: Path, excluded: frozenset[Path]) -> list[Hit]:
-    return _grep(root, [p for p in _walk(root, excluded) if BUILD_FILE.match(p.name)], BUILD_PATTERNS)
+def build_files(ctx: Context) -> list[Hit]:
+    return _grep(ctx, [p for p in ctx.files if BUILD_FILE.match(p.name)], BUILD_PATTERNS)
 
 
 GROUP_LINE = re.compile(r"(?i)(groups|curves|ecdh_curve|curvepreferences|supported_groups)")
 CLASSICAL_GROUP = re.compile(r"(?i)\b(x25519|x448|p-?256|p-?384|p-?521|secp(?:256|384|521)r1|prime256v1|"
                              r"curvep(?:256|384|521))\b")
 HYBRID_GROUP = re.compile(r"(?i)mlkem|kyber")
+GROUP_FILES = {".conf", ".cnf", ".yaml", ".yml", ".toml", ".ini", ".json", ".go", ".py", ".js", ".ts",
+               ".java", ".rs", ".c", ".h"}
 
 
-def fallback_groups(root: Path, excluded: frozenset[Path]) -> list[Hit]:
+def fallback_groups(ctx: Context) -> list[Hit]:
     """Group lists that offer classical groups without a hybrid ML-KEM group on the same line."""
     hits = []
-    for path in _walk(root, excluded):
-        if path.suffix.lower() not in {".conf", ".cnf", ".yaml", ".yml", ".toml", ".ini", ".json",
-                                       ".go", ".py", ".js", ".ts", ".java", ".rs", ".c", ".h"}:
+    for path in ctx.files:
+        if path.suffix.lower() not in GROUP_FILES:
             continue
-        for number, line in enumerate(_read(path).splitlines(), 1):
+        for number, line in enumerate(ctx.read(path).splitlines(), 1):
             if GROUP_LINE.search(line) and CLASSICAL_GROUP.search(line) and not HYBRID_GROUP.search(line):
-                hits.append(Hit(f"{_rel(root, path)}:{number}", "classical-only group list", True))
+                hits.append(Hit(f"{ctx.rel(path)}:{number}", "classical-only group list", True))
     return hits
 
 
-MANIFEST = re.compile(r"^(?:requirements.*\.txt|pyproject\.toml|setup\.cfg|Pipfile|package\.json|"
-                      r"go\.mod|Cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|.*\.csproj|Gemfile|"
-                      r"composer\.json)$", re.IGNORECASE)
 KEM_PROVIDERS = re.compile(r"(?i)(liboqs|oqs-python|\boqs\b|pqcrypto|kyber-py|@noble/post-quantum|"
                            r"\bml-?kem\b|crystals-kyber|pqc_kyber|bcprov|bouncycastle|cloudflare/circl)")
 SIG_PROVIDERS = re.compile(r"(?i)(liboqs|oqs-python|\boqs\b|pqcrypto|dilithium-py|@noble/post-quantum|"
@@ -226,27 +320,27 @@ SIG_PROVIDERS = re.compile(r"(?i)(liboqs|oqs-python|\boqs\b|pqcrypto|dilithium-p
 GO_WITH_MLKEM = re.compile(r"^go\s+1\.(2[4-9]|[3-9]\d)\b", re.MULTILINE)
 
 
-def _providers(root: Path, excluded: frozenset[Path], pattern: re.Pattern[str]) -> list[Hit]:
+def _providers(ctx: Context, pattern: re.Pattern[str]) -> list[Hit]:
     hits = []
-    for path in _walk(root, excluded):
+    for path in ctx.files:
         if not MANIFEST.match(path.name):
             continue
-        text = _read(path)
+        text = ctx.read(path)
         for number, line in enumerate(text.splitlines(), 1):
             match = pattern.search(line)
             if match:
-                hits.append(Hit(f"{_rel(root, path)}:{number}", f"dependency {match.group(1)}", False))
+                hits.append(Hit(f"{ctx.rel(path)}:{number}", f"dependency {match.group(1)}", False))
         if pattern is KEM_PROVIDERS and path.name == "go.mod" and GO_WITH_MLKEM.search(text):
-            hits.append(Hit(_rel(root, path), "Go 1.24+ (standard library crypto/mlkem)", False))
+            hits.append(Hit(ctx.rel(path), "Go 1.24+ (standard library crypto/mlkem)", False))
     return hits
 
 
-def kem_providers(root: Path, excluded: frozenset[Path]) -> list[Hit]:
-    return _providers(root, excluded, KEM_PROVIDERS)
+def kem_providers(ctx: Context) -> list[Hit]:
+    return _providers(ctx, KEM_PROVIDERS)
 
 
-def sig_providers(root: Path, excluded: frozenset[Path]) -> list[Hit]:
-    return _providers(root, excluded, SIG_PROVIDERS)
+def sig_providers(ctx: Context) -> list[Hit]:
+    return _providers(ctx, SIG_PROVIDERS)
 
 
 # ---------------------------------------------------------------- record helpers

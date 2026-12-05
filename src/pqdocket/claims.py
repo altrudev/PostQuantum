@@ -105,9 +105,20 @@ def load_claims(path: Path) -> list[Claim]:
         return []
     try:
         data = json.loads(path.read_text("utf-8"))
-        return [Claim(**c) for c in data["claims"]]
+        claims = [Claim(**c) for c in data["claims"]]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ClaimError(f"{path}: not a valid pqdocket claims file ({exc})") from exc
+    for c in claims:
+        problems = [name for name, ok in (
+            ("id", isinstance(c.id, str) and c.id), ("template", c.template in TEMPLATES),
+            ("statement", isinstance(c.statement, str)), ("source", c.source in ("auto", "manual")),
+            ("enabled", isinstance(c.enabled, bool)),
+            ("scope", isinstance(c.scope, dict) and c.scope.get("kind") in ("folder", "endpoint")
+             and isinstance(c.scope.get("target"), str))) if not ok]
+        if problems:
+            raise ClaimError(f"{path}: claim {c.id!r} has invalid {', '.join(problems)} "
+                             "(enabled must be true or false, without quotes)")
+    return claims
 
 
 def save_claims(path: Path, claims: list[Claim]) -> None:
@@ -180,6 +191,10 @@ def _scope_note(ctx: Context) -> str:
             "does not cover the internals of dependencies, runtime configuration or deployed services.")
     if ctx.non_code:
         note += f" {ctx.non_code} documentation, image or licence files were not read."
+    if ctx.dependency_dirs:
+        note += f" Dependency folders not read: {', '.join(ctx.dependency_dirs[:3])}."
+    if ctx.records:
+        note += f" CBOM evidence from {ctx.cbom_tools} is taken as given; pqdocket does not re-run that tool."
     return note
 
 
@@ -187,13 +202,17 @@ def _coverage_gap(ctx: Context) -> dict[str, str] | None:
     s = ctx.report.summary
     if not ctx.coverage_gaps:
         return None
-    examples = ", ".join(ctx.uncovered[:3]) + (" ..." if len(ctx.uncovered) > 3 else "")
-    return {"what": f"{s.files_skipped} files could not be read and {len(ctx.uncovered)} are of types "
-                    f"pqdocket does not read{f' (e.g. {examples})' if examples else ''}",
+    gaps = ctx.gaps
+    examples = "; ".join(gaps[:3]) + (" ..." if len(gaps) > 3 else "")
+    return {"what": f"{s.files_skipped + len(gaps)} item(s) nothing read"
+                    f"{f': {examples}' if examples else ''}",
             "next_step": "Cover them with a CBOM from " + CBOM_TOOLS + ", or confirm they hold no cryptography"}
 
 
 def _cbom_gap(ctx: Context) -> dict[str, str]:
+    if ctx.records:  # a CBOM was given, but none of its assets point at files in this folder
+        return {"what": "A CBOM describing this folder (the CBOM given points at files that are not here)",
+                "next_step": f"Run {CBOM_TOOLS} on this exact folder and re-run: pqdocket check . --cbom <file>"}
     return {"what": "Language-aware evidence (pqdocket's own scan is text matching only)",
             "next_step": f"Run {CBOM_TOOLS} on this folder and re-run: pqdocket check . --cbom <file>"}
 
@@ -234,7 +253,8 @@ def _no_classical_ke(claim: Claim, ctx: Context) -> Verdict:
     gaps = [g for g in (None if ctx.external_cbom else _cbom_gap(ctx), _coverage_gap(ctx)) if g]
     v.evidence = [f"No classical key establishment in {ctx.report.summary.files_scanned} scanned files"]
     if ctx.external_cbom:
-        v.evidence.append(f"No classical key establishment in {len(ctx.records)} CBOM assets from other tools")
+        v.evidence.append(f"No classical key establishment in {len(ctx.records)} CBOM assets from {ctx.cbom_tools} "
+                          f"({len(ctx.usable_records)} point at files in this folder)")
     v.evidence.append("Disproof checks found no counter-evidence")
     if gaps:
         v.verdict, v.missing = "partial", gaps
@@ -255,8 +275,8 @@ def _uses_pqc(claim: Claim, ctx: Context, *, kind: str) -> Verdict:
                 limitations=[_scope_note(ctx)])
 
     lexical = _lexical(ctx, rules, False)
-    cbom = [Hit(record_location(r), f"{r.name} (CBOM)") for r in ctx.records
-            if r.algorithm_family in families and r.occurrences]
+    cbom = [Hit(record_location(r), f"{r.name} (CBOM)") for r in ctx.usable_records
+            if r.algorithm_family in families]
     providers = ctx.cached("kem_providers" if kem else "sig_providers",
                            kem_providers if kem else sig_providers)
     pre = _lexical(ctx, {pre_rule}, True)
@@ -267,7 +287,10 @@ def _uses_pqc(claim: Claim, ctx: Context, *, kind: str) -> Verdict:
         fallback = ctx.cached("fallback", fallback_groups)
         v.disproof.append(Disproof("TLS group lists offering only classical groups",
                                    "counter_evidence" if fallback else "no_counter_evidence", _fmt(fallback)))
-    draft_only = not kem and ctx.findings({"PQC-SIG-006"}) and not ctx.findings({"PQC-SIG-004", "PQC-SIG-005"})
+    cbom_families = {r.algorithm_family for r in ctx.usable_records}
+    has_draft = bool(ctx.findings({"PQC-SIG-006"})) or "Falcon" in cbom_families
+    has_final = bool(ctx.findings({"PQC-SIG-004", "PQC-SIG-005"})) or bool(cbom_families & {"ML-DSA", "SLH-DSA"})
+    draft_only = not kem and has_draft and not has_final
 
     if not lexical and not cbom:
         v.verdict = "not_compliant" if pre else "unknown"
@@ -329,6 +352,16 @@ def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
             continue
         if claim.template not in EVALUATORS:
             raise ClaimError(f"Unknown claim template {claim.template!r} in claim {claim.id}")
+        here = ctx.root.name or str(ctx.root)
+        if claim.scope.get("kind") == "folder" and claim.scope.get("target") != here:
+            verdicts.append(Verdict(
+                claim.id, claim.template, claim.statement, claim.scope, "unknown",
+                f"This claim is about {claim.scope.get('target')!r}, but the folder checked is {here!r}",
+                missing=[{"what": f"Evidence from {claim.scope.get('target')!r} itself",
+                          "next_step": f"Run pqdocket check in the {claim.scope.get('target')!r} project folder, "
+                                       "or remove this claim from the claims file"}],
+                limitations=["Not evaluated: claim target and checked folder differ."]))
+            continue
         verdicts.append(EVALUATORS[claim.template](claim, ctx))
     s = ctx.report.summary
     counts = {k: sum(v.verdict == k for v in verdicts) for k in VERDICTS}

@@ -34,7 +34,8 @@ pqdocket works out which post-quantum migration claims apply to the folder (for 
 
 - The claims are saved to `pqdocket-claims.json`, so the next run checks the same things. Set `"enabled": false` on a claim to turn it off.
 - Add a claim pqdocket can't guess, in plain English: `pqdocket claim "api.example.com uses hybrid ML-KEM"`.
-- Text matching alone never reaches **Verified**. Add a CBOM from a language-aware scanner (`--cbom file`, or put it in the top folder) for that.
+- Text matching alone never reaches **Verified**. Add a CBOM from a language-aware scanner (`--cbom file`, or put it in the top folder) for that; the CBOM must describe files that exist in this folder.
+- Nothing is skipped silently: symlinks, unreadable folders, files of unknown types and files too large to read are listed as gaps and block **Verified**. Dependency folders (`node_modules`, `.venv`, `vendor`) are named in the limits.
 - `--exclude "tests/**"` leaves folders out; `--details` shows every disproof check; `--output pqdocket-verdicts.json` writes the full result (schema `schemas/verdicts.schema.json`).
 - Results are unsigned. Signing is opt-in, with your own key (planned).
 

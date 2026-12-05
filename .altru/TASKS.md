@@ -22,7 +22,8 @@
 ## R2 automatic check  (specs/r2-check.md)
 - [x] Evidence gathering + disproof checks - check: tests/test_check.py
 - [x] Claims file, plain-English claims, CLI - check: tests/test_check.py
-- [ ] Independent review, merge, tag v0.3.0
+- [x] Independent review (11 findings, all fixed with tests)
+- [ ] Merge, tag v0.3.0
 
 ## Backlog
 - Load rules from standards/registry.yaml

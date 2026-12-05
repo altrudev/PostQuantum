@@ -1,2 +1,3 @@
 # LESSONS - PostQuantum
 - v0.2.0 shipped packages named 0.1.0 -> pyproject.toml had its own static version while the release check compared the tag only with __version__ -> version now read from src/pqdocket/__init__.py (hatch dynamic version); release evidence fails if an artifact name lacks the version; CI builds the package on every PR.
+- R2 first build made "verified" too easy (any CBOM counted, build/ dirs and symlinks silently skipped, own-output filter by file name, --output file re-scanned) -> independent review caught 11 issues -> one os.walk records everything left out; CBOM must point at real files here; own outputs recognised by content; every review finding has a regression test.

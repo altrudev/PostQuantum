@@ -139,7 +139,7 @@ def test_unscanned_files_block_verified(tmp_path: Path) -> None:
     _cbom(root / "app.cdx.json", [_algo("AES-256-GCM", "AES", "ae")])
     v = _verdict(_check(root), NKE)
     assert v["verdict"] == "partial"
-    assert "do not read" in v["missing"][0]["what"] or "not read" in v["missing"][0]["what"]
+    assert "notes.bin" in v["missing"][0]["what"]
 
 
 def test_cbom_key_exchange_is_counter_evidence(tmp_path: Path) -> None:
@@ -152,9 +152,11 @@ def test_cbom_key_exchange_is_counter_evidence(tmp_path: Path) -> None:
 
 def test_own_outputs_and_claims_file_are_not_evidence(tmp_path: Path) -> None:
     root = _project(tmp_path, {"app.py": "print(1)\n"})
-    assert main(["check", str(root), "--output", str(root / "pqdocket-verdicts.json")]) == 0
-    (root / "pqc-report.json").write_text('{"x": "RSA ECDH"}', encoding="utf-8")
-    assert _verdict(_check(root), NKE)["verdict"] == "partial"
+    assert main(["check", str(root), "--output", str(root / "verdicts.json")]) == 0
+    assert main(["scan", str(root), "--output", str(root / "scan-report.json")]) == 0
+    for _ in range(2):  # repeated runs must give the same answer
+        assert main(["check", str(root), "--output", str(root / "verdicts.json")]) == 0
+        assert _verdict(_check(root), NKE)["verdict"] == "partial"
 
 
 def test_claims_file_lifecycle(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -218,3 +220,100 @@ def test_exclude_globs_leave_files_out(tmp_path: Path) -> None:
     root = _project(tmp_path, {"app.py": "print(1)\n", "tests/test_tls.py": "x = ECDH()\n"})
     ctx = gather(root, [], exclude=set(), exclude_globs=["tests/**"])
     assert evaluate(propose(ctx), ctx)["verdicts"][0]["verdict"] == "partial"
+
+
+# ---- findings from the independent review
+
+def test_cbom_pointing_elsewhere_does_not_unlock_verified(tmp_path: Path) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n"})
+    _cbom(root / "bom.json", [_algo("SHA-256", "SHA-2", "hash", location="src/app.py")])
+    v = _verdict(_check(root), NKE)
+    assert v["verdict"] == "partial"
+    assert "not here" in v["missing"][0]["what"]
+
+
+def test_falcon_from_cbom_is_capped_at_partial(tmp_path: Path) -> None:
+    root = _project(tmp_path, {"src/app.py": "x = 1\n", "package.json": '{"d": {"@noble/post-quantum": "1"}}\n'})
+    _cbom(root / "x.cdx.json", [_algo("Falcon-512", "Falcon", "signature")])
+    v = _verdict(_check(root), "uses-pqc-signatures")
+    assert v["verdict"] == "partial"
+    assert any("FIPS 206" in g["what"] for g in v["missing"])
+
+
+def test_build_output_folders_are_checked(tmp_path: Path) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n", "build/kex.py": "k = ec.ECDH()\n",
+                               "target/deploy.sh": "openssl dhparam 2048\n"})
+    v = _verdict(_check(root), NKE)
+    assert v["verdict"] == "not_compliant"
+    assert any("build/kex.py" in e for e in v["evidence"])
+    assert any("target/deploy.sh" in e for e in v["evidence"])
+
+
+def test_dependency_folders_are_named_in_limits(tmp_path: Path) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n", "node_modules/lib/x.js": "ECDH\n"})
+    v = _verdict(_check(root), NKE)
+    assert "node_modules" in v["limitations"][0]
+
+
+def test_symlinks_are_reported_not_ignored(tmp_path: Path) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n"})
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (outside / "real.py").write_text("ECDH\n", encoding="utf-8")
+    (root / "kex.py").symlink_to(outside / "real.py")
+    (root / "lib").symlink_to(outside, target_is_directory=True)
+    _cbom(root / "app.cdx.json", [_algo("AES", "AES", "ae", location="a.py")])
+    v = _verdict(_check(root), NKE)
+    assert v["verdict"] == "partial"
+    assert "symlink" in v["missing"][0]["what"]
+
+
+def test_build_files_and_env_get_full_rules(tmp_path: Path) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n", "Jenkinsfile": 'KeyAgreement.getInstance("ECDH")\n',
+                               ".env": "kex=x25519 ffdhe2048\n"})
+    v = _verdict(_check(root), NKE)
+    assert v["verdict"] == "not_compliant"
+    assert any("Jenkinsfile" in e for e in v["evidence"]) and any(".env" in e for e in v["evidence"])
+
+
+@pytest.mark.parametrize("name,content", [
+    ("keys/id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n"),
+    ("keys/server.pub", "-----BEGIN PUBLIC KEY-----\nMIIB\n"),
+    ("keys/id_ecdsa", "garbled\n"),
+])
+def test_more_key_formats_are_evidence(tmp_path: Path, name: str, content: str) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n", name: content})
+    assert _verdict(_check(root), NKE)["verdict"] == "unknown"
+
+
+def test_lookalike_output_names_are_still_evidence(tmp_path: Path) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n", "config/pqdocket-tls.json": '{"kex": "ECDHE"}\n'})
+    assert _verdict(_check(root), NKE)["verdict"] == "not_compliant"
+
+
+def test_claim_for_another_target_is_not_judged_here(tmp_path: Path) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n"})
+    assert main(["claim", "api.example.com has no classical key exchange", "--target", str(root)]) == 0
+    assert main(["check", str(root), "--output", str(root / "v.json")]) == 0
+    result = json.loads((root / "v.json").read_text("utf-8"))
+    other = next(v for v in result["verdicts"] if v["scope"]["target"] == "api.example.com")
+    assert other["verdict"] == "unknown" and "but the folder checked" in other["headline"]
+
+
+def test_oversized_files_in_checks_are_gaps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pqdocket import evidence
+    monkeypatch.setattr(evidence, "MAX_TEXT_BYTES", 10)
+    root = _project(tmp_path, {"a.py": "x = 1\n", "Dockerfile": "FROM x\n" * 5 + "RUN openssl dhparam 2048\n"})
+    _cbom(root / "app.cdx.json", [_algo("AES", "AES", "ae", location="a.py")])
+    v = _verdict(_check(root), NKE)
+    assert v["verdict"] != "verified"
+
+
+@pytest.mark.parametrize("bad", ['"false"', '0', 'null'])
+def test_claims_file_types_are_checked(tmp_path: Path, bad: str, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _project(tmp_path, {"a.py": "x = 1\n"})
+    assert main(["check", str(root)]) == 0
+    path = root / CLAIMS_FILE
+    path.write_text(path.read_text("utf-8").replace('"enabled": true', f'"enabled": {bad}'), encoding="utf-8")
+    assert main(["check", str(root)]) == 2
+    assert "enabled must be true or false" in capsys.readouterr().err

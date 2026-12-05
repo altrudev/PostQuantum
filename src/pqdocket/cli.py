@@ -113,7 +113,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             target = Path(args.target).expanduser().resolve()
             path = _claims_path(target, args.claims)
-            ctx = gather(target, [Path(p) for p in args.cbom], exclude={path}, exclude_globs=args.exclude)
+            exclude = {path} | ({Path(args.output)} if args.output else set())
+            ctx = gather(target, [Path(p) for p in args.cbom], exclude=exclude, exclude_globs=args.exclude)
             claims, added = merge(load_claims(path), propose(ctx))
             if not args.no_save and (added or not path.exists()):
                 save_claims(path, claims)
