@@ -14,6 +14,11 @@
 - [x] Choose new CLI/product name and rename package (pqdocket)
 - [x] Add signature features F1-F9 to roadmap
 
+## R1 CBOM interop  (specs/r1-cbom.md)
+- [x] Classifier, importer, exporter, inventory schema - check: tests/test_cbom.py
+- [x] Real fixtures (CBOMkit, CycloneDX examples) - check: tests/fixtures/cbom/README.md
+- [ ] Tag v0.2.0 after merge
+
 ## Backlog
 - Load rules from standards/registry.yaml
 - Count files with unlisted extensions in the report

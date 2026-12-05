@@ -2,7 +2,7 @@
 Updated: 2026-12-05
 
 ## Now
-R0 complete. v0.1.0 released 2026-12-05 with release-evidence.json and SLSA provenance attestations for all three assets. Private vulnerability reporting on.
+R1 done on branch altru/r1-cbom (CBOM import 1.6/1.7, export 1.7, inventory schema), version 0.2.0 pending merge and tag. 86 tests.
 
 ## Last session
 - Chose open-core licensing; added LICENSE, NOTICE, LICENSING.md; removed LICENSE-DECISION.md.
@@ -12,9 +12,12 @@ R0 complete. v0.1.0 released 2026-12-05 with release-evidence.json and SLSA prov
 - Oversized files now counted as skipped.
 
 ## Next
-1. R1: CycloneDX CBOM import/export (see docs/ROADMAP.md, docs/BACKLOG.md).
+1. Merge R1 PR, tag v0.2.0.
+2. R2: claim templates, evidence requirement profiles, evaluator with disproof checks (F3), next steps (F4), plain-English claims (F5).
 
 ## Gotchas
+- Open question for Val: keep GitHub Actions (CI + release attestation) or switch to local scripts (his earlier preference elsewhere).
+- Sandbox can't reach raw.githubusercontent.com; fetch external files on the VPS and push them as a branch.
 - VPS gh is 2.46 (no `gh attestation`); verify releases with a newer gh or the attestations REST API.
 - Workflow files may need pushing from the VPS (token with `workflow` scope).
 - Release evidence fails on a dirty tree, failed tests, or a tag/version mismatch by design.
