@@ -6,7 +6,13 @@
 - [x] Line-level evidence and file hash.
 - [x] JSON report and schema.
 - [x] Initial unit tests.
-- [ ] Run tests/lint in target environment.
+- [x] Run tests/lint in target environment.
+- [x] Choose license (Apache-2.0 code, CC BY 4.0 docs/registry).
+- [x] Fix skip-dir check to use paths inside the target only.
+- [x] Stop flagging ML-DSA/SLH-DSA/FN-DSA as classical DSA.
+- [x] Add hybrid, pre-standard PQC, JWT, finite-field DH and curve indicators.
+- [ ] Add CI workflow (tests, ruff, mypy).
+- [ ] Load rules from `standards/registry.yaml` instead of hardcoding.
 - [ ] Validate report against JSON Schema in CI.
 - [ ] Review symlink behavior and extension coverage.
 

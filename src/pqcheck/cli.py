@@ -1,8 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
 import argparse
 import json
 import sys
 from pathlib import Path
+
 from .scanner import scan_path
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="pqcheck")

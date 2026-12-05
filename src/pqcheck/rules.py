@@ -1,6 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
 """Lexical indicators only: matches do not prove runtime use."""
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
+
 
 @dataclass(frozen=True)
 class Rule:
@@ -14,48 +16,101 @@ class Rule:
     rationale: str
     remediation_hint: str
 
+
+SHOR = "vulnerable_to_large_scale_shor"
+PQC = "standardized_pqc_candidate"
+
 RULES = (
-    Rule("PQC-KEYEX-001", "RSA reference", re.compile(r"\bRSA(?:_|\b|[0-9])", re.I),
-         "public_key", "RSA", "vulnerable_to_large_scale_shor", "high",
+    Rule("PQC-KEYEX-001", "RSA reference",
+         re.compile(r"\bRSA(?:_|\b|[0-9])|\bRSA(?:SSA|ES)\b|\b(?:RS|PS)(?:256|384|512)\b", re.IGNORECASE),
+         "public_key", "RSA", SHOR, "high",
          "RSA relies on integer factorization and is quantum-vulnerable under Shor's algorithm.",
-         "Trace RSA use by operation: key transport, signatures, certificates, or legacy compatibility."),
-    Rule("PQC-SIG-001", "ECDSA reference", re.compile(r"\bECDSA\b|\bsecp(?:256|384|521)r1\b", re.I),
-         "signature", "ECDSA", "vulnerable_to_large_scale_shor", "high",
+         "Trace RSA use by operation: key transport, signatures, certificates, JWT, or legacy "
+         "compatibility."),
+    Rule("PQC-SIG-001", "ECDSA reference",
+         re.compile(r"\bECDSA\b|\bES(?:256K?|384|512)\b", re.IGNORECASE),
+         "signature", "ECDSA", SHOR, "high",
          "ECDSA relies on elliptic-curve discrete logarithms.",
-         "Inventory signing, certificate, code-signing, and identity use."),
-    Rule("PQC-KEYEX-002", "ECDH reference", re.compile(r"\bECDH\b|\bX25519\b|\bX448\b", re.I),
-         "key_establishment", "ECDH", "vulnerable_to_large_scale_shor", "high",
+         "Inventory signing, certificate, JWT, code-signing, and identity use."),
+    Rule("PQC-KEYEX-002", "ECDH reference", re.compile(r"\bECDHE?\b|\bX25519\b|\bX448\b", re.IGNORECASE),
+         "key_establishment", "ECDH", SHOR, "high",
          "Elliptic-curve Diffie-Hellman is quantum-vulnerable under Shor's algorithm.",
-         "Trace negotiated key exchange and assess ML-KEM integration and hybrid transition requirements."),
-    Rule("PQC-SIG-002", "EdDSA reference", re.compile(r"\bEd(?:25519|448|DSA)\b", re.I),
-         "signature", "EdDSA", "vulnerable_to_large_scale_shor", "high",
+         "Trace negotiated key exchange and assess ML-KEM integration and hybrid transition "
+         "requirements."),
+    Rule("PQC-KEYEX-003", "Finite-field Diffie-Hellman reference",
+         re.compile(r"(?i:\bDiffie[-_ ]?Hellman\b|\bffdhe(?:2048|3072|4096|6144|8192)\b"
+                    r"|\bdh\.generate_parameters\b)|\bDHE?\b"),
+         "key_establishment", "DH", SHOR, "high",
+         "Finite-field Diffie-Hellman relies on discrete logarithms and is quantum-vulnerable.",
+         "Trace negotiated groups and key exchange; plan ML-KEM or hybrid replacement."),
+    Rule("PQC-EC-001", "Elliptic-curve parameter reference",
+         re.compile(r"\bsecp(?:256|384|521)r1\b|\bsecp256k1\b|\bprime256v1\b"
+                    r"|\bP-(?:256|384|521)\b", re.IGNORECASE),
+         "public_key", "Elliptic curve", SHOR, "high",
+         "A named classical curve indicates ECDH or ECDSA, both quantum-vulnerable.",
+         "Determine whether the curve is used for key establishment or signatures."),
+    Rule("PQC-SIG-002", "EdDSA reference", re.compile(r"\bEd(?:25519|448|DSA)\b", re.IGNORECASE),
+         "signature", "EdDSA", SHOR, "high",
          "EdDSA uses elliptic-curve discrete-logarithm security.",
          "Identify signing and verification paths; assess post-quantum signature migration."),
-    Rule("PQC-SIG-003", "DSA reference", re.compile(r"(?<![A-Za-z0-9_])DSA(?![A-Za-z0-9_])"),
-         "signature", "DSA", "vulnerable_to_large_scale_shor", "high",
+    Rule("PQC-SIG-003", "DSA reference",
+         re.compile(r"(?<![A-Za-z0-9_])(?<!ML[-_])(?<!SLH[-_])(?<!FN[-_])DSA(?![A-Za-z0-9_])"),
+         "signature", "DSA", SHOR, "high",
          "Finite-field discrete-logarithm DSA is quantum-vulnerable.",
          "Confirm this is a cryptographic primitive and not an unrelated identifier."),
-    Rule("PQC-KEM-001", "ML-KEM reference", re.compile(r"\bML[-_]?KEM(?:[-_]?(?:512|768|1024))?\b", re.I),
-         "key_encapsulation", "ML-KEM", "standardized_pqc_candidate", "info",
+    Rule("PQC-KEM-001", "ML-KEM reference",
+         re.compile(r"\bML[-_]?KEM(?:[-_]?(?:512|768|1024))?\b", re.IGNORECASE),
+         "key_encapsulation", "ML-KEM", PQC, "info",
          "ML-KEM is standardized in NIST FIPS 203; a name match does not prove correct use.",
-         "Verify provider, version, parameter set, key lifecycle, protocol integration, and interoperability."),
-    Rule("PQC-SIG-004", "ML-DSA reference", re.compile(r"\bML[-_]?DSA(?:[-_]?(?:44|65|87))?\b", re.I),
-         "signature", "ML-DSA", "standardized_pqc_candidate", "info",
+         "Verify provider, version, parameter set, key lifecycle, protocol integration, and "
+         "interoperability."),
+    Rule("PQC-HYB-001", "Hybrid ML-KEM key exchange reference",
+         re.compile(r"\b(?:X25519|SecP256r1|SecP384r1)[-_]?MLKEM(?:768|1024)\b", re.IGNORECASE),
+         "key_establishment", "Hybrid ECDH + ML-KEM", PQC, "info",
+         "Hybrid groups combine classical ECDH with ML-KEM (FIPS 203); a name match does not "
+         "prove the group is negotiated.",
+         "Confirm the hybrid group is offered and negotiated by both peers, and record fallback "
+         "behavior."),
+    Rule("PQC-KEM-002", "Kyber (pre-standard) reference",
+         re.compile(r"\bKyber(?:512|768|1024)?\b|\bX25519Kyber768(?:Draft00)?\b", re.IGNORECASE),
+         "key_encapsulation", "Kyber", "pre_standard_pqc", "medium",
+         "Round-3 Kyber predates FIPS 203 and is not wire-compatible with ML-KEM.",
+         "Migrate to ML-KEM (FIPS 203) or X25519MLKEM768; check provider version."),
+    Rule("PQC-SIG-004", "ML-DSA reference",
+         re.compile(r"\bML[-_]?DSA(?:[-_]?(?:44|65|87))?\b", re.IGNORECASE),
+         "signature", "ML-DSA", PQC, "info",
          "ML-DSA is standardized in NIST FIPS 204; a name match does not prove correct use.",
          "Verify provider, parameter set, signing path, verification path, and interoperability."),
-    Rule("PQC-SIG-005", "SLH-DSA reference", re.compile(r"\bSLH[-_]?DSA\b", re.I),
-         "signature", "SLH-DSA", "standardized_pqc_candidate", "info",
+    Rule("PQC-SIG-007", "Dilithium (pre-standard) reference",
+         re.compile(r"\bDilithium[2-5]?\b", re.IGNORECASE),
+         "signature", "Dilithium", "pre_standard_pqc", "medium",
+         "Round-3 Dilithium predates FIPS 204 and is not interoperable with ML-DSA.",
+         "Migrate to ML-DSA (FIPS 204); check provider version and key/signature formats."),
+    Rule("PQC-SIG-005", "SLH-DSA reference", re.compile(r"\bSLH[-_]?DSA\b", re.IGNORECASE),
+         "signature", "SLH-DSA", PQC, "info",
          "SLH-DSA is standardized in NIST FIPS 205; a name match does not prove correct use.",
-         "Verify provider, parameter set, signature constraints, performance, and interoperability."),
-    Rule("PQC-SYM-001", "AES reference", re.compile(r"\bAES(?:[-_]?(?:128|192|256))?\b", re.I),
+         "Verify provider, parameter set, signature constraints, performance, and "
+         "interoperability."),
+    Rule("PQC-SIG-006", "FN-DSA reference",
+         re.compile(r"\bFN[-_]?DSA(?:[-_]?(?:512|1024))?\b|\bFalcon[-_]?(?:512|1024)\b", re.IGNORECASE),
+         "signature", "FN-DSA", "draft_pqc_standard", "info",
+         "FN-DSA (Falcon) is being specified as NIST FIPS 206 and is not yet a final standard.",
+         "Track FIPS 206 status; confirm provider version and avoid production reliance until "
+         "final."),
+    Rule("PQC-SYM-001", "AES reference", re.compile(r"\bAES(?:[-_]?(?:128|192|256))?\b", re.IGNORECASE),
          "symmetric_encryption", "AES", "quantum_security_margin_assessment", "info",
          "Grover affects generic search complexity; AES is not broken by Shor's algorithm.",
-         "Record key size, mode, nonce handling, and data lifetime; assess the symmetric security margin."),
-    Rule("PQC-HASH-001", "SHA family reference", re.compile(r"\bSHA[-_]?(?:1|224|256|384|512|3)\b", re.I),
+         "Record key size, mode, nonce handling, and data lifetime; assess the symmetric "
+         "security margin."),
+    Rule("PQC-HASH-001", "SHA family reference",
+         re.compile(r"\bSHA[-_]?(?:1|224|256|384|512|3)\b|\bSHA[-_]?2[-_](?:224|256|384|512)\b",
+                    re.IGNORECASE),
          "hash", "SHA family", "quantum_security_margin_assessment", "info",
          "Hash functions require a distinct quantum security-margin assessment.",
-         "Record digest construction and security purpose; do not equate hash exposure with RSA exposure."),
+         "Record digest construction and security purpose; do not equate hash exposure with RSA "
+         "exposure."),
 )
+
 
 def rules_for_line(line: str) -> list[Rule]:
     return [rule for rule in RULES if rule.pattern.search(line)]

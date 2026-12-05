@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,8 +8,9 @@ version = "0.1.0"
 description = "Evidence-led cryptographic discovery and PQC migration analysis"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "License decision pending" }
-authors = [{ name = "ALTRU.dev" }]
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Valentyn Rukhaylo (ALTRU.dev)" }]
 dependencies = []
 
 [project.optional-dependencies]

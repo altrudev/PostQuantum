@@ -1,0 +1,13 @@
+# TASKS - PostQuantum
+
+## R0 finish
+- [x] License files and LICENSING.md - check: LICENSE md5 matches canonical Apache-2.0
+- [x] Skip-dir, PQC-as-DSA and missed-signal fixes - check: pytest
+- [ ] CI workflow - check: green run on a PR
+- [ ] Schema validation of reports in CI
+- [ ] Enable GitHub private vulnerability reporting
+
+## Backlog
+- Load rules from standards/registry.yaml
+- Count files with unlisted extensions in the report
+- Stable finding fingerprints across edits
