@@ -33,6 +33,7 @@ class Finding:
 class ScanSummary:
     files_scanned: int = 0
     files_skipped: int = 0
+    files_not_scanned: int = 0
     findings: int = 0
     by_severity: dict[str, int] = field(default_factory=dict)
 
