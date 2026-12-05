@@ -16,7 +16,7 @@ Copyright 2026 Valentyn Rukhaylo (ALTRU.dev).
 - The docs and registry are reference material; CC BY 4.0 lets anyone reuse them with credit.
 
 ## Names and logos
-The licenses above cover code and content only. They grant no rights to the project names or logos ("PostQuantum", "pqcheck", "ALTRU.dev"). You may say that your work is based on or compatible with this project, but don't present a fork as the official project.
+The licenses above cover code and content only. They grant no rights to the project names or logos ("PostQuantum", "pqdocket", "ALTRU.dev"). You may say that your work is based on or compatible with this project, but don't present a fork as the official project.
 
 ## No warranty, no attestation
 The software is provided "as is", without warranties or conditions of any kind (Apache-2.0 sections 7 and 8). Running PostQuantum does not make its authors or ALTRU.dev a verifier, auditor, assessor, or certification body for your systems. Evidence records and verdicts are produced and signed by whoever runs the tool, and that party alone is responsible for statements made with them. The authors do not sign, review, or vouch for any user's records or verdicts.

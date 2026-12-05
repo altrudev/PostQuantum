@@ -21,7 +21,7 @@ Evidence ID; rule/adapter and version; scanner version; asset and source; observ
 Require provider and version, parameter set, reachable application/protocol call path, deployed negotiation/configuration evidence, correctness/interoperability results, and explicit scope/date. A manifest entry alone is insufficient.
 
 ## Decision rules
-Missing data never defaults to secure. Conflicts remain visible. Standard name does not prove conformance. Library capability does not prove runtime use. Unit tests do not prove deployment configuration. Every assurance statement lists scope, evidence, date, and limitations.
+A claim reaches `verified` only after the template's disproof checks (classical fallbacks, downgrade paths, alternate endpoints or versions) have run and failed to break it; each attempt is recorded. Missing data never defaults to secure. Conflicts remain visible. Standard name does not prove conformance. Library capability does not prove runtime use. Unit tests do not prove deployment configuration. Every assurance statement lists scope, evidence, date, and limitations.
 
 ## Who signs and who vouches
 PostQuantum is a tool, not a verifier. The organization that runs it signs its own evidence records with its own key. That signature means "we ran this evaluation, with these inputs and tool versions, on this date, and the record has not changed since". It is not an endorsement by the PostQuantum authors or ALTRU.dev, who never sign, review, or vouch for anyone's verdicts and do not act as an auditor, assessor, or certification body. Anyone relying on a record (customer, auditor, regulator) relies on the organization that signed it, and can re-run the evaluation to check it.

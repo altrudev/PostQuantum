@@ -10,9 +10,10 @@
 - [x] Choose license (Apache-2.0 code, CC BY 4.0 docs/registry).
 - [x] Skip-folder check limited to paths inside the target.
 - [ ] CI workflow (pytest, ruff, mypy).
+- [ ] F6: first release evidence record (fixture results, artifact hashes, signature).
 - [ ] Tighten report schema (types, enums) and validate reports in CI.
 - [ ] Report files with unlisted extensions as not scanned.
-- [ ] Rename CLI (`pqcheck` is taken on PyPI).
+- [x] Rename CLI and package to `pqdocket` (`pqcheck` is taken on PyPI).
 
 ## R1 — Interoperability
 - [ ] CycloneDX CBOM importer with provenance.
@@ -26,6 +27,9 @@
 - [ ] Evidence requirement profiles for the first three templates.
 - [ ] Evaluator producing verdicts and gap lists.
 - [ ] Known-good and known-bad fixtures per template.
+- [ ] F3: disproof checks per template (fallbacks, downgrades, alternate endpoints/versions).
+- [ ] F4: next-step command for every gap.
+- [ ] F5: plain-English claim parser that echoes the exact claim evaluated.
 
 ## R3 — Evidence graph
 - [ ] Graph node and edge types; observed vs inferred links.
@@ -36,6 +40,8 @@
 - [ ] Content-hashed verdict bundle format.
 - [ ] Detached signature and offline verifier.
 - [ ] Evaluate in-toto/DSSE and ML-DSA signing.
+- [ ] F1: self-verifying offline HTML record (PWX-style packaging, in-page signature check).
+- [ ] F2: FreeTSA (RFC 3161) and OpenTimestamps stamps in every record.
 
 ## R5 — Deployment collectors
 - [ ] TLS handshake observer (negotiated group, signature algorithm) with allowlist.
@@ -44,5 +50,7 @@
 
 ## R6+ — Product surface
 - [ ] GitHub Action gating on verdicts.
-- [ ] HTML report of verdicts and gaps.
+- [ ] F7: verifiable README badges linked to records.
+- [ ] F8: questionnaire answer export linked to records.
+- [ ] F9: opt-in public transparency log (R8).
 - [ ] Commercial layer (outside this repository).

@@ -1,6 +1,6 @@
 import pytest
 
-from pqcheck.rules import rules_for_line
+from pqdocket.rules import rules_for_line
 
 
 def ids(line: str) -> set[str]:

@@ -22,7 +22,7 @@ Requires Python 3.11+.
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\\Scripts\\Activate.ps1
 python -m pip install -e ".[dev]"
-pqcheck scan . --format json --output pqc-report.json
+pqdocket scan . --format json --output pqc-report.json
 pytest
 ```
 
@@ -41,7 +41,7 @@ CBOM import/export; claims and assurance evaluator; signed evidence records; CI;
 - `docs/`: product, architecture, threat model, assurance, risk, roadmap, backlog.
 - `standards/`: versioned algorithm registry.
 - `schemas/`: machine-readable report schema.
-- `src/pqcheck/`: CLI and discovery engine.
+- `src/pqdocket/`: CLI and discovery engine.
 - `tests/`: unit tests and regression fixtures.
 
 ## Standards references
