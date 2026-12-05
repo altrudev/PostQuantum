@@ -2,7 +2,7 @@
 Updated: 2026-12-05
 
 ## Now
-R0 code complete pending merge: CI, strict schema 1.1.0, files_not_scanned count, release evidence + attestation. 54 tests.
+R0 complete. v0.1.0 released 2026-12-05 with release-evidence.json and SLSA provenance attestations for all three assets. Private vulnerability reporting on.
 
 ## Last session
 - Chose open-core licensing; added LICENSE, NOTICE, LICENSING.md; removed LICENSE-DECISION.md.
@@ -12,10 +12,10 @@ R0 code complete pending merge: CI, strict schema 1.1.0, files_not_scanned count
 - Oversized files now counted as skipped.
 
 ## Next
-1. Enable private vulnerability reporting; tag v0.1.0 to produce the first release evidence record.
-2. R1: CycloneDX CBOM import/export.
+1. R1: CycloneDX CBOM import/export (see docs/ROADMAP.md, docs/BACKLOG.md).
 
 ## Gotchas
+- VPS gh is 2.46 (no `gh attestation`); verify releases with a newer gh or the attestations REST API.
 - Workflow files may need pushing from the VPS (token with `workflow` scope).
 - Release evidence fails on a dirty tree, failed tests, or a tag/version mismatch by design.
 - Direction changed 2026-12-05: assurance layer, not a scanner. Read docs/PRODUCT_SPEC.md and docs/ROADMAP.md first.
