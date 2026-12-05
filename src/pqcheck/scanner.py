@@ -5,7 +5,7 @@ from . import __version__
 from .models import Evidence, Finding, ScanReport, ScanSummary, utc_now
 from .rules import rules_for_line
 
-EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".kt", ".go", ".rs",
+EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".java", ".kt", ".go", ".rs",
               ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".swift", ".yaml",
               ".yml", ".toml", ".json", ".xml", ".properties", ".conf", ".ini", ".tf", ".sh"}
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache",
