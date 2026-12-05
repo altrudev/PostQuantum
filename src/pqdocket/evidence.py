@@ -182,7 +182,11 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
     files, left_out, deps = _walk(root)
     excluded = {p.resolve() for p in exclude}
     if exclude_globs and root.is_dir():
-        excluded |= {p.resolve() for g in exclude_globs for p in root.glob(g) if p.is_file()}
+        # A matched folder excludes everything under it ("tests/**" matches only folders before Python 3.13).
+        for pattern in exclude_globs:
+            for match in root.glob(pattern):
+                matched = [match] if match.is_file() else [f for f in match.rglob("*") if f.is_file()]
+                excluded |= {f.resolve() for f in matched}
 
     sources, records, errors = [], [], []
     candidates = [p for p in files if p.parent == root and CBOM_NAME.search(p.name)] if root.is_dir() else []

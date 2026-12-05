@@ -218,8 +218,9 @@ def test_cboms_below_the_top_folder_are_not_auto_imported(tmp_path: Path) -> Non
 
 def test_exclude_globs_leave_files_out(tmp_path: Path) -> None:
     root = _project(tmp_path, {"app.py": "print(1)\n", "tests/test_tls.py": "x = ECDH()\n"})
-    ctx = gather(root, [], exclude=set(), exclude_globs=["tests/**"])
-    assert evaluate(propose(ctx), ctx)["verdicts"][0]["verdict"] == "partial"
+    for pattern in ("tests/**", "tests", "tests/*.py"):
+        ctx = gather(root, [], exclude=set(), exclude_globs=[pattern])
+        assert evaluate(propose(ctx), ctx)["verdicts"][0]["verdict"] == "partial", pattern
 
 
 # ---- findings from the independent review
