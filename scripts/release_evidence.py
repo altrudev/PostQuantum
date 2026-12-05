@@ -103,6 +103,10 @@ def problems(record: dict[str, Any]) -> list[str]:
         found.append(f"{tests['failures']} failed, {tests['errors']} errors")
     if not record["artifacts"]:
         found.append("no release artifacts found")
+    version = record["project"]["version"]
+    for artifact in record["artifacts"]:
+        if f"-{version}" not in artifact["name"]:
+            found.append(f"artifact {artifact['name']} does not carry version {version}")
     if not record["source"]["commit"]:
         found.append("source commit unknown")
     if record["source"]["uncommitted_changes"]:

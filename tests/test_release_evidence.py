@@ -21,7 +21,8 @@ def _junit(path: Path, tests: int, failures: int = 0) -> Path:
 def _dist(tmp_path: Path) -> Path:
     dist = tmp_path / "dist"
     dist.mkdir()
-    (dist / "pqdocket-0.1.0-py3-none-any.whl").write_bytes(b"wheel")
+    from pqdocket import __version__
+    (dist / f"pqdocket-{__version__}-py3-none-any.whl").write_bytes(b"wheel")
     return dist
 
 
@@ -52,5 +53,14 @@ def test_failing_tests_block_release(tmp_path: Path) -> None:
 
 def test_missing_artifacts_block_release(tmp_path: Path) -> None:
     code = release_evidence.main(["--dist", str(tmp_path / "nothing"), "--junit",
+                                  str(_junit(tmp_path / "j.xml", 5)), "--out", str(tmp_path / "e.json")])
+    assert code == 1
+
+
+def test_artifact_with_wrong_version_blocks_release(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "pqdocket-0.0.1-py3-none-any.whl").write_bytes(b"old")
+    code = release_evidence.main(["--dist", str(dist), "--junit",
                                   str(_junit(tmp_path / "j.xml", 5)), "--out", str(tmp_path / "e.json")])
     assert code == 1
