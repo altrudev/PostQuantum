@@ -16,15 +16,27 @@ SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_ca
 MAX_FILE_BYTES = 2_000_000
 
 
-def _candidates(root: Path) -> list[Path]:
+SCHEMA_VERSION = "1.1.0"
+
+
+def _candidates(root: Path) -> tuple[list[Path], int]:
+    """Return files to scan and the number of files left out because of their type."""
     if root.is_file():
-        return [root] if not root.is_symlink() and root.suffix.lower() in EXTENSIONS else []
-    # Only folders inside the target are checked, so a checkout at ~/build/app is still scanned.
-    return [
-        p for p in root.rglob("*") if p.is_file() and not p.is_symlink()
-        and not any(part in SKIP_DIRS for part in p.relative_to(root).parts[:-1])
-        and p.suffix.lower() in EXTENSIONS
-    ]
+        if root.is_symlink() or root.suffix.lower() not in EXTENSIONS:
+            return [], 1
+        return [root], 0
+    scan, not_scanned = [], 0
+    for p in root.rglob("*"):
+        if not p.is_file() or p.is_symlink():
+            continue
+        # Only folders inside the target are checked, so a checkout at ~/build/app is scanned.
+        if any(part in SKIP_DIRS for part in p.relative_to(root).parts[:-1]):
+            continue
+        if p.suffix.lower() in EXTENSIONS:
+            scan.append(p)
+        else:
+            not_scanned += 1
+    return scan, not_scanned
 
 
 def scan_path(target: str | Path) -> ScanReport:
@@ -32,7 +44,8 @@ def scan_path(target: str | Path) -> ScanReport:
     if not root.exists():
         raise FileNotFoundError(f"Target does not exist: {root}")
     summary, findings = ScanSummary(), []
-    for path in _candidates(root):
+    candidates, summary.files_not_scanned = _candidates(root)
+    for path in candidates:
         try:
             if path.stat().st_size > MAX_FILE_BYTES:
                 summary.files_skipped += 1
@@ -58,5 +71,5 @@ def scan_path(target: str | Path) -> ScanReport:
     for finding in findings:
         summary.by_severity[finding.severity] = summary.by_severity.get(finding.severity, 0) + 1
     summary.findings = len(findings)
-    return ScanReport("1.0.0", {"name": "pqdocket", "version": __version__},
+    return ScanReport(SCHEMA_VERSION, {"name": "pqdocket", "version": __version__},
                       utc_now(), str(root), summary, findings)

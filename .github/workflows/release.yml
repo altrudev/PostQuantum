@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create the GitHub release
+      id-token: write      # sign the build provenance attestation (Sigstore)
+      attestations: write  # store the attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[dev]" build
+      - name: Check tag matches package version
+        run: |
+          version=$(python -c "import pqdocket; print(pqdocket.__version__)")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+      - name: Lint, type check, test
+        run: |
+          ruff check .
+          mypy src
+          pytest --junitxml=junit.xml
+      - name: Build
+        run: python -m build
+      - name: Release evidence record
+        run: python scripts/release_evidence.py --dist dist --junit junit.xml --out release-evidence.json
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*
+            release-evidence.json
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* release-evidence.json \
+            --title "pqdocket $GITHUB_REF_NAME" \
+            --notes "Includes release-evidence.json, this release's own evidence record. Verify artifacts with: gh attestation verify <file> --repo $GITHUB_REPOSITORY"

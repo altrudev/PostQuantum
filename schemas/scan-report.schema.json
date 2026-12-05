@@ -1,7 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/altrudev/PostQuantum/schemas/scan-report.schema.json",
   "title": "pqdocket Scan Report",
+  "description": "Lexical scan report. Findings are candidate indicators only; runtime use is not established.",
   "type": "object",
+  "additionalProperties": false,
   "required": [
     "schema_version",
     "scanner",
@@ -12,49 +15,207 @@
   ],
   "properties": {
     "schema_version": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^1\\.\\d+\\.\\d+$"
     },
     "generated_at": {
       "type": "string",
       "format": "date-time"
     },
     "target": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "scanner": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "name",
         "version"
-      ]
+      ],
+      "properties": {
+        "name": {
+          "const": "pqdocket"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "summary": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "files_scanned",
         "files_skipped",
+        "files_not_scanned",
         "findings",
         "by_severity"
-      ]
+      ],
+      "properties": {
+        "files_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_not_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "by_severity": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "info"
+            ]
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
     },
     "findings": {
       "type": "array",
       "items": {
-        "type": "object",
-        "required": [
-          "finding_id",
-          "rule_id",
-          "title",
-          "category",
-          "algorithm_family",
-          "quantum_relevance",
-          "severity",
-          "confidence",
-          "status",
-          "rationale",
-          "evidence",
-          "remediation_hint"
-        ]
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_id",
+        "rule_id",
+        "title",
+        "category",
+        "algorithm_family",
+        "quantum_relevance",
+        "severity",
+        "confidence",
+        "status",
+        "rationale",
+        "evidence",
+        "remediation_hint"
+      ],
+      "properties": {
+        "finding_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "rule_id": {
+          "type": "string",
+          "pattern": "^PQC-[A-Z]+-[0-9]{3}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "category": {
+          "enum": [
+            "hash",
+            "key_encapsulation",
+            "key_establishment",
+            "public_key",
+            "signature",
+            "symmetric_encryption"
+          ]
+        },
+        "algorithm_family": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantum_relevance": {
+          "enum": [
+            "draft_pqc_standard",
+            "pre_standard_pqc",
+            "quantum_security_margin_assessment",
+            "standardized_pqc_candidate",
+            "vulnerable_to_large_scale_shor"
+          ]
+        },
+        "severity": {
+          "enum": [
+            "high",
+            "medium",
+            "low",
+            "info"
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "status": {
+          "enum": [
+            "detected",
+            "unknown",
+            "partial",
+            "verified",
+            "not_compliant"
+          ]
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "remediation_hint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "line_start",
+        "line_end",
+        "excerpt",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "line_start": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "line_end": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "excerpt": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
       }
     }
   }

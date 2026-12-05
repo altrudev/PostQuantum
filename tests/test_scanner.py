@@ -47,3 +47,21 @@ def test_oversized_files_are_counted_as_skipped(tmp_path: Path, monkeypatch) -> 
     big.write_text("key = RSA.generate(2048)\n", encoding="utf-8")
     assert scan_path(tmp_path).summary.files_skipped == 1
     assert scan_path(big).summary.files_skipped == 1
+
+
+def test_files_of_unlisted_types_are_counted_not_hidden(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("RSA\n", encoding="utf-8")
+    (tmp_path / "Dockerfile").write_text("FROM x\n", encoding="utf-8")
+    (tmp_path / "server.pem").write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "README").write_text("x\n", encoding="utf-8")
+    summary = scan_path(tmp_path).summary
+    assert summary.files_scanned == 1
+    assert summary.files_not_scanned == 2  # skipped folders are excluded, not counted
+
+
+def test_single_file_of_unlisted_type_is_counted(tmp_path: Path) -> None:
+    target = tmp_path / "Dockerfile"
+    target.write_text("FROM x\n", encoding="utf-8")
+    summary = scan_path(target).summary
+    assert (summary.files_scanned, summary.files_not_scanned) == (0, 1)

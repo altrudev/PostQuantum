@@ -10,3 +10,5 @@ build/
 *.egg-info/
 # Scan reports can contain source excerpts and paths; keep them out of git.
 pqc-report*.json
+junit.xml
+release-evidence.json
