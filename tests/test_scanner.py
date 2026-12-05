@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from pqcheck import scanner
-from pqcheck.scanner import scan_path
+from pqdocket import scanner
+from pqdocket.scanner import scan_path
 
 
 def test_line_level_evidence(tmp_path: Path) -> None:

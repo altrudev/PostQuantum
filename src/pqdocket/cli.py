@@ -8,7 +8,7 @@ from .scanner import scan_path
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="pqcheck")
+    parser = argparse.ArgumentParser(prog="pqdocket")
     sub = parser.add_subparsers(dest="command", required=True)
     scan = sub.add_parser("scan", help="Scan a local source directory or file")
     scan.add_argument("target")
@@ -18,7 +18,7 @@ def main() -> int:
     try:
         report = scan_path(args.target)
     except (OSError, ValueError) as exc:
-        print(f"pqcheck: error: {exc}", file=sys.stderr)
+        print(f"pqdocket: error: {exc}", file=sys.stderr)
         return 2
     rendered = json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
     if args.output:

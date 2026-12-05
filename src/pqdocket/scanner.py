@@ -58,5 +58,5 @@ def scan_path(target: str | Path) -> ScanReport:
     for finding in findings:
         summary.by_severity[finding.severity] = summary.by_severity.get(finding.severity, 0) + 1
     summary.findings = len(findings)
-    return ScanReport("1.0.0", {"name": "pqcheck", "version": __version__},
+    return ScanReport("1.0.0", {"name": "pqdocket", "version": __version__},
                       utc_now(), str(root), summary, findings)
