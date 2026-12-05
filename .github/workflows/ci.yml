@@ -30,6 +30,13 @@ jobs:
         run: mypy src
       - name: Test
         run: pytest
+      - name: Build package and check its version matches the code
+        run: |
+          python -m pip install build
+          python -m build
+          version=$(python -c "import pqdocket; print(pqdocket.__version__)")
+          ls dist
+          for f in dist/*; do case "$f" in *"-$version"*) ;; *) echo "$f does not carry version $version"; exit 1;; esac; done
       - name: Scan this repository and validate the report against the schema
         run: |
           pqdocket scan . --output pqc-report.json
