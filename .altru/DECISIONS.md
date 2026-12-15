@@ -14,3 +14,7 @@
 - 2026-12-15: No hosted CI. Local scripts/check.sh and scripts/release.sh replace the GitHub Actions workflows and Sigstore attestation - Val prefers local scripts; releases list SHA256SUMS and get signed once R4 exists.
 - 2026-12-15: Keep GitHub private vulnerability reporting on and name it in SECURITY.md - Val's call.
 - 2026-12-15: Certificates and keys are parsed (stdlib DER/PEM/OpenSSH), not text-matched; key bytes and .env values never appear in reports.
+- 2026-12-15: R4 records signed with a hybrid key, Ed25519 + ML-DSA-65, both must verify (Val picked option A) - post-quantum from day one, classical fallback if an ML-DSA implementation bug appears.
+- 2026-12-15: Signing/verifying via the openssl program (3.5+), no Python crypto dependency; in-page ML-DSA via PWX's audited noble 0.7.1, bundled into one classic script by scripts/bundle_noble.py (hash-checked against PROVENANCE.json).
+- 2026-12-15: The page hashes the embedded canonical bytes as-is (no JS canonicalisation); `pqdocket verify` also reports whether the page's checker code matches its own, since a page can be replaced whole.
+- 2026-12-15: An .html record is valid only if byte-identical to what this pqdocket renders for it; key IDs are full 256-bit SHA-256; records with stamps are refused until stamps are checked - from the independent review.

@@ -3,3 +3,6 @@ Copyright 2026 Valentyn Rukhaylo (ALTRU.dev)
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Documentation and the standards registry are licensed under CC BY 4.0 (see LICENSING.md).
+
+Record pages bundle noble ML-DSA code (@noble/post-quantum 0.7.1, @noble/hashes 2.4.0,
+@noble/curves 2.4.0), Copyright (c) Paul Miller, MIT License (see vendor/noble/*/LICENSE).

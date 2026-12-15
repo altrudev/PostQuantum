@@ -1,0 +1,57 @@
+:root { --ink: #1b1f1d; --muted: #545c58; --line: #d5dad7; --page: #f6f7f5; --card: #ffffff;
+  --ok: #1d6b3a; --ok-bg: #e6f3ea; --bad: #a3221b; --bad-bg: #fbe9e7; --warn: #7a5300; --warn-bg: #fff3d6;
+  --focus: #0b57a4; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); line-height: 1.5;
+  font: 16px/1.5 system-ui, "Segoe UI", Roboto, Ubuntu, "Noto Sans", sans-serif; }
+code, .mono { font-family: ui-monospace, "DejaVu Sans Mono", Consolas, monospace; font-size: .92em; }
+.top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .5rem;
+  padding: .9rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--card); }
+.brand { margin: 0; font-weight: 700; letter-spacing: .01em; }
+.version { margin: 0; color: var(--muted); font-size: .875rem; }
+main { max-width: 52rem; margin: 0 auto; padding: 1.25rem; display: grid; gap: 1rem; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 .35rem; }
+h2 { font-size: 1.125rem; margin: 0 0 .75rem; }
+h3 { font-size: 1rem; margin: 0 0 .25rem; }
+.status { border-radius: 6px; padding: 1rem 1.25rem; border: 2px solid var(--line); background: var(--card); }
+.status p { margin: 0; }
+.status.ok { border-color: var(--ok); background: var(--ok-bg); }
+.status.ok h1 { color: var(--ok); }
+.status.bad { border-color: var(--bad); background: var(--bad-bg); }
+.status.bad h1 { color: var(--bad); }
+.status.checking, .status.warn { border-color: var(--warn); background: var(--warn-bg); }
+.status.checking h1, .status.warn h1 { color: var(--warn); }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1rem 1.25rem; }
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { display: grid; grid-template-columns: 4.5rem 1fr; gap: .25rem .75rem; padding: .5rem 0;
+  border-top: 1px solid var(--line); }
+.checks li:first-child { border-top: 0; }
+.mark { font-weight: 700; font-size: .875rem; }
+.mark.pass { color: var(--ok); } .mark.fail { color: var(--bad); } .mark.skip { color: var(--warn); }
+.detail { color: var(--muted); overflow-wrap: anywhere; }
+.pin { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.pin label { display: block; font-weight: 600; margin-bottom: .35rem; }
+.pin input { width: 100%; padding: .55rem .7rem; font: inherit; font-family: ui-monospace, "DejaVu Sans Mono", monospace;
+  border: 1px solid #8a928e; border-radius: 4px; background: #fff; color: var(--ink); }
+.pin input:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.pin-result { margin: .4rem 0 0; color: var(--muted); }
+.pin-result.pass { color: var(--ok); font-weight: 600; } .pin-result.fail { color: var(--bad); font-weight: 600; }
+.meta { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: 0 0 1rem; }
+.meta dt { color: var(--muted); } .meta dd { margin: 0; overflow-wrap: anywhere; }
+.verdict { border-top: 1px solid var(--line); padding: .85rem 0; }
+.verdict .label { display: inline-block; font-size: .8125rem; font-weight: 700; padding: .05rem .45rem;
+  border-radius: 3px; margin-bottom: .3rem; background: #eceeed; color: var(--ink); }
+.verdict .label.verified { background: var(--ok-bg); color: var(--ok); }
+.verdict .label.not_compliant { background: var(--bad-bg); color: var(--bad); }
+.verdict .label.partial, .verdict .label.unknown { background: var(--warn-bg); color: var(--warn); }
+.verdict ul { margin: .35rem 0 0; padding-left: 1.2rem; }
+.verdict li { overflow-wrap: anywhere; }
+.untrusted { margin: 0 0 1rem; padding: .5rem .75rem; border-left: 4px solid var(--bad); background: var(--bad-bg);
+  color: var(--bad); font-weight: 600; }
+.sub { color: var(--muted); font-size: .9375rem; margin: .5rem 0 0; }
+.note ul { margin: 0; padding-left: 1.2rem; }
+@media (max-width: 30rem) {
+  main { padding: .75rem; } .panel, .status { padding: .85rem; }
+  .checks li { grid-template-columns: 1fr; } .meta { grid-template-columns: 1fr; } .meta dd { margin-bottom: .4rem; }
+}
+@media print { body { background: #fff; } .pin input { border-color: #000; } }

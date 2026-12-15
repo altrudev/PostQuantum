@@ -33,11 +33,14 @@
 - [ ] Publish v0.4.0 (scripts/release.sh --publish) - waiting for Val
 
 ## R4 signed records  (specs/r4-signed-records.md)
-- [ ] Val picks signing approach (A/B/C)
-- [ ] Canonical bundle + hash, keygen, sign/verify via openssl
-- [ ] Self-verifying offline HTML record
-- [ ] FreeTSA + OpenTimestamps stamps (opt-in)
-- [ ] Cross-browser + tamper/backdate tests, independent review
+- [x] Val picks signing approach - A (hybrid Ed25519 + ML-DSA-65)
+- [x] Canonical bundle + hash, keygen, sign/verify via openssl - check: tests/test_record.py
+- [x] Self-verifying offline HTML record - check: scripts/browser_check.py (3 engines)
+- [x] Tamper tests, OpenSSL-only recipe test
+- [x] Independent review: 2 HIGH, 5 MEDIUM, LOWs - all fixed with tests
+- [x] Reviewer re-check: earlier findings fixed; 1 new MEDIUM + LOWs fixed
+- [ ] FreeTSA + OpenTimestamps stamps (opt-in --stamp), backdating via stamps
+- [ ] Sign releases with the same scheme in scripts/release.sh
 
 ## Backlog
 - Use structural key/cert findings in `pqdocket check`

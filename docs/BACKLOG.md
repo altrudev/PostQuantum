@@ -44,10 +44,11 @@
 - [ ] Verdict diff between scans and releases.
 
 ## R4 — Signed records
-- [ ] Content-hashed verdict bundle format.
-- [ ] Detached signature and offline verifier.
-- [ ] Evaluate in-toto/DSSE and ML-DSA signing.
-- [ ] F1: self-verifying offline HTML record (PWX-style packaging, in-page signature check).
+- [x] Content-hashed verdict bundle format.
+- [x] Detached signature and offline verifier (hybrid Ed25519 + ML-DSA-65, operator's key, OpenSSL 3.5).
+- [x] ML-DSA signing (hybrid with Ed25519).
+- [ ] Evaluate in-toto/DSSE envelope for interoperability.
+- [x] F1: self-verifying offline HTML record (in-page check, CSP-locked, tested in Chromium/Firefox/WebKit).
 - [ ] F2: FreeTSA (RFC 3161) and OpenTimestamps stamps in every record.
 
 ## R5 — Deployment collectors

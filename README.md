@@ -37,7 +37,15 @@ pqdocket works out which post-quantum migration claims apply to the folder (for 
 - Text matching alone never reaches **Verified**. Add a CBOM from a language-aware scanner (`--cbom file`, or put it in the top folder) for that; the CBOM must describe files that exist in this folder.
 - Nothing is skipped silently: symlinks, unreadable folders, files of unknown types and files too large to read are listed as gaps and block **Verified**. Dependency folders (`node_modules`, `.venv`, `vendor`) are named in the limits.
 - `--exclude "tests/**"` leaves folders out; `--details` shows every disproof check; `--output pqdocket-verdicts.json` writes the full result (schema `schemas/verdicts.schema.json`).
-- Results are unsigned. Signing is opt-in, with your own key (planned).
+- Results are unsigned unless you ask for a signed record (below).
+
+## Signed records
+```bash
+pqdocket keygen                 # once: your own Ed25519 + ML-DSA-65 key, kept in ~/.config/pqdocket/keys
+pqdocket check . --sign         # writes pqdocket-record.html and pqdocket-record.json
+pqdocket verify pqdocket-record.html --key-id "<the signer's key ID>"
+```
+A record is the verdicts, content-hashed and signed with both Ed25519 and the post-quantum ML-DSA-65; both must verify. Open the HTML anywhere, offline, and it checks itself in the browser (Chrome, Edge, Firefox, Safari). A page can be rewritten as a whole, so when it matters use `pqdocket verify` (which also rejects any page that isn't exactly what pqdocket makes) or the OpenSSL-only steps in [docs/VERIFY.md](docs/VERIFY.md). Signing and verifying use the `openssl` program, version 3.5 or later. The key is yours: the pqdocket authors never sign or vouch for verdicts. Outside time stamps (FreeTSA, OpenTimestamps) are next; until then the signing time is the signer's own statement. Share your full key ID (64 hex characters) where people checking your records can find it.
 
 ## Working with CBOMs
 pqdocket reads and writes CycloneDX CBOMs, so it works with the inventories other scanners already produce.
@@ -52,7 +60,7 @@ pqdocket import cbomkit-output.json my-app.cdx.json --output inventory.json
 
 The inventory gives every cryptographic asset a quantum-relevance class, where it was found, and which file and tool it came from, and keeps the original component unchanged. Classification uses the CBOM's `algorithmFamily` first (CycloneDX 1.7), then names and parameters; certificates, keys and protocols take the most serious class among the algorithms they reference. Anything it can't classify is listed as `unknown`, never as safe.
 
-## Current capabilities (R0 to R2, plus key and certificate parsing)
+## Current capabilities (R0 to R2, R4 signing; key and certificate parsing)
 - Recursive local source scan for initial cryptographic indicators.
 - Line-level evidence, rule IDs, confidence, and file SHA-256.
 - JSON report output and versioned schema.
@@ -65,10 +73,11 @@ The inventory gives every cryptographic asset a quantum-relevance class, where i
 - Every release ships its own evidence record (`release-evidence.json`) and `SHA256SUMS`.
 - CycloneDX CBOM import (1.6, 1.7) into a normalized, versioned inventory (`schemas/inventory.schema.json`), and CBOM export (1.7) validated against the official CycloneDX schema.
 - Automatic claims check (`pqdocket check`): proposes claims, checks them with disproof attempts, explains every gap; claims file and plain-English claims.
+- Signed, self-checking evidence records (`pqdocket keygen`, `check --sign`, `verify`): hybrid Ed25519 + ML-DSA-65 with the operator's own key; the HTML checks itself offline in Chromium, Firefox and WebKit.
 - Tests for representative detection and false-positive cases, plus real CBOMs from CBOMkit and the official CycloneDX examples.
 
 ## Not implemented
-Signed evidence records; endpoint (TLS/SSH) collectors; signed evidence records for user verdicts; semantic/data-flow analysis; lockfile/SBOM correlation; live TLS/SSH/VPN endpoint inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
+Outside time stamps on records; endpoint (TLS/SSH) collectors; semantic/data-flow analysis; lockfile/SBOM correlation; live TLS/SSH/VPN endpoint inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
 
 ## Layout
 - `docs/`: product, architecture, threat model, assurance, risk, roadmap, backlog.

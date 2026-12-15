@@ -18,6 +18,7 @@ from pathlib import Path
 from .cbom import CbomError, load_cbom
 from .inventory import InventoryRecord, SourceDocument
 from .models import Finding, ScanReport
+from .record import is_record_file
 from .scanner import BUILD_FILE, EXTENSIONS, KEY_FILE_NAMES, KEY_FILE_SUFFIXES, scan_path
 
 MAX_TEXT_BYTES = 2_000_000
@@ -201,6 +202,9 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
         records.extend(recs)
 
     excluded |= {p.resolve() for p in files if p.suffix.lower() == ".json" and _is_own_output(p)}
+    # Saved signed records: excluded only when strictly well-formed, so nothing else can hide this way.
+    excluded |= {p.resolve() for p in files if p.suffix.lower() in (".json", ".html", ".htm")
+                 and p.resolve() not in excluded and is_record_file(p)}
     files = [p for p in files if p.resolve() not in excluded]
 
     # Build files, manifests and key files get the full crypto rules too, not just their own patterns.

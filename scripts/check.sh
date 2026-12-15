@@ -38,6 +38,19 @@ echo "== Self-scan, report checked against the schema"
 "$last/bin/pqdocket" scan . --output /tmp/pqdocket-self.json >/dev/null
 "$last/bin/python" -c "import json, jsonschema; jsonschema.validate(json.load(open('/tmp/pqdocket-self.json')), json.load(open('schemas/scan-report.schema.json'))); print('report valid')"
 
+echo "== Noble bundle matches the audited sources"
+"$last/bin/python" scripts/bundle_noble.py --check
+
+# Record pages in real browsers: optional, needs a Python with Playwright and its browsers.
+bpy="${PQDOCKET_BROWSER_PYTHON:-}"
+[ -z "$bpy" ] && [ -x "$HOME/PWX/spike/.venv/bin/python" ] && bpy="$HOME/PWX/spike/.venv/bin/python"
+if [ -n "$bpy" ] && "$bpy" -c "import playwright" 2>/dev/null; then
+  echo "== Record pages in Chromium, Firefox, WebKit (offline)"
+  "$bpy" scripts/browser_check.py | tail -n 1
+else
+  echo "Browser check skipped: set PQDOCKET_BROWSER_PYTHON to a Python with Playwright"
+fi
+
 echo "OK: pqdocket $version checked on Python ${ran[*]}"
 [ ${#missing[@]} -gt 0 ] && echo "Not installed here, so not checked: Python ${missing[*]}"
 exit 0
