@@ -18,7 +18,7 @@ from pathlib import Path
 from .cbom import CbomError, load_cbom
 from .inventory import InventoryRecord, SourceDocument
 from .models import Finding, ScanReport
-from .scanner import EXTENSIONS, scan_path
+from .scanner import BUILD_FILE, EXTENSIONS, KEY_FILE_NAMES, KEY_FILE_SUFFIXES, scan_path
 
 MAX_TEXT_BYTES = 2_000_000
 MAX_MARKER_BYTES = 5_000_000
@@ -41,10 +41,6 @@ NON_CODE_SUFFIXES = {".md", ".rst", ".txt", ".adoc", ".png", ".jpg", ".jpeg", ".
                      ".webp", ".pdf", ".csv", ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".mp4", ".wav"}
 NON_CODE_NAMES = re.compile(r"^(?:LICEN[CS]E|NOTICE|COPYING|AUTHORS|CHANGELOG|CONTRIBUTORS|\.gitignore|"
                             r"\.gitattributes|\.editorconfig)(?:\..*)?$", re.IGNORECASE)
-KEY_FILE_SUFFIXES = {".pem", ".key", ".crt", ".cer", ".pub", ".asc"}
-KEY_FILE_NAMES = {"authorized_keys", "known_hosts", "id_rsa", "id_ecdsa", "id_dsa"}
-BUILD_FILE = re.compile(r"^(?:Dockerfile.*|Containerfile|Makefile|.*\.mk|\.env.*|.*\.service|Procfile|"
-                        r".*\.sh|.*\.conf|.*\.ya?ml|Jenkinsfile|Vagrantfile)$", re.IGNORECASE)
 MANIFEST = re.compile(r"^(?:requirements.*\.txt|pyproject\.toml|setup\.cfg|Pipfile|package\.json|"
                       r"go\.mod|Cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|.*\.csproj|Gemfile|"
                       r"composer\.json)$", re.IGNORECASE)

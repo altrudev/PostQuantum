@@ -12,3 +12,5 @@ build/
 pqc-report*.json
 junit.xml
 release-evidence.json
+.venv-*/
+release-out/

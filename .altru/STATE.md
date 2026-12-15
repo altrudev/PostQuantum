@@ -1,29 +1,25 @@
-# STATE - PostQuantum (pqcheck)
-Updated: 2026-12-05
+# STATE - PostQuantum (pqdocket)
+Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
 
 ## Now
-R2 built on branch altru/r2-check (pqdocket check, claims file, plain-English claims, disproof checks), version 0.3.0 pending review, merge and tag. v0.2.1 released (v0.2.0 superseded).
+v0.3.0 released (R0-R2). Branch altru/coverage-local-ci -> 0.4.0: key/certificate parsing, build/deploy files scanned, GitHub Actions replaced by local scripts, SECURITY.md points to private vulnerability reporting. R4 (signed records) is next; spec drafted, waiting for Val's pick of signing approach.
 
-## Last session
-- Chose open-core licensing; added LICENSE, NOTICE, LICENSING.md; removed LICENSE-DECISION.md.
-- Fixed false "clean" report for repos under build/dist/target/venv folders.
-- PQC signatures (ML-DSA, SLH-DSA, FN-DSA) no longer flagged as classical DSA.
-- Added hybrid ML-KEM, Kyber/Dilithium, JWT, finite-field DH, curve and FN-DSA rules.
-- Oversized files now counted as skipped.
+## Last session (2026-12-15)
+- Val's calls: R4 before R3; local scripts instead of GitHub Actions; keep private vulnerability reporting (already enabled) and say so plainly; scan Dockerfile/.pem/.env etc.
+- New src/pqdocket/keymaterial.py: stdlib DER/PEM/OpenSSH parsing -> rules PQC-CERT-001/002, PQC-PKEY-001, PQC-SSH-001 (confidence high). New lexical rules PQC-GEN-001..003 (key-generation commands).
+- Key bytes never reach a report (PEM bodies, base64 lines, SSH key data excluded); .env values hidden.
+- PEM scanning is one linear pass (a regex version took 70 s on 20k BEGIN lines); 300k-mutation fuzz of the parser raised nothing.
+- scripts/check.sh (every installed Python 3.11-3.14, per-version .venv-X) and scripts/release.sh (dry run by default, --publish tags and creates the GitHub release with SHA256SUMS). .github/workflows removed.
 
 ## Next
-1. Merge R2 PR, tag v0.3.0.
-2. R3 evidence graph (stable fingerprints, verdict diffs) or R4 signed self-verifying records (F1, F2) - ask Val which first.
+1. Val picks R4 signing approach (A hybrid Ed25519+ML-DSA-65 recommended) -> build R4 per .altru/specs/r4-signed-records.md.
+2. Publish v0.4.0 with scripts/release.sh --publish when Val says.
 
 ## Gotchas
-- Open question for Val: keep GitHub Actions (CI + release attestation) or switch to local scripts (his earlier preference elsewhere).
-- Sandbox can't reach raw.githubusercontent.com; fetch external files on the VPS and push them as a branch.
-- VPS gh is 2.46 (no `gh attestation`); verify releases with a newer gh or the attestations REST API.
-- Workflow files may need pushing from the VPS (token with `workflow` scope).
-- Release evidence fails on a dirty tree, failed tests, or a tag/version mismatch by design.
-- Direction changed 2026-12-05: assurance layer, not a scanner. Read docs/PRODUCT_SPEC.md and docs/ROADMAP.md first.
-- Renamed to `pqdocket` (module src/pqdocket). `pqcheck` and `shorline` are taken on PyPI by other PQC scanners.
-- Repo About/settings: chat sandbox proxy blocks settings writes; use gh on the VPS (signed in as altrudev).
-- Private vulnerability reporting is off, but SECURITY.md refers to it.
+- VPS has Python 3.12 and 3.14 only; 3.11 and 3.13 are not checked locally (check.sh says so).
+- `pqdocket check` does not yet use the new structural key/cert findings; it still uses its own disproof grep (KEY_PATTERNS). Wire them in when touching check.
+- pytest addopts already has -q; don't pass -q again or the pass count disappears.
 - Rules are hardcoded in rules.py; standards/registry.yaml is not loaded by code yet.
-- Files with unlisted extensions (Dockerfile, .pem, .env) are not scanned or counted.
+- Unknown key OIDs (e.g. composite ML-DSA drafts) produce no finding yet.
+- Repo settings: use gh on the VPS (signed in as altrudev).
+- Releases are not signed until R4; release_evidence says so.

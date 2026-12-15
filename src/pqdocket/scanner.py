@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 from . import __version__
+from .keymaterial import KeyFact, der_file_facts, iter_lines_outside, pem_facts
 from .models import Evidence, Finding, ScanReport, ScanSummary, utc_now
 from .rules import rules_for_line
 
@@ -15,6 +17,28 @@ SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_ca
              "dist", "build", "target", ".mypy_cache", ".ruff_cache"}
 MAX_FILE_BYTES = 2_000_000
 
+# Files picked by name or as key material, scanned whatever their extension.
+KEY_FILE_SUFFIXES = {".pem", ".key", ".crt", ".cer", ".der", ".pub", ".asc", ".csr", ".p8"}
+KEY_FILE_NAMES = {"authorized_keys", "known_hosts", "id_rsa", "id_ecdsa", "id_dsa", "id_ed25519"}
+BUILD_FILE = re.compile(r"^(?:Dockerfile.*|Containerfile|Makefile|.*\.mk|\.env.*|.*\.service|Procfile|"
+                        r".*\.sh|.*\.conf|.*\.ya?ml|Jenkinsfile|Vagrantfile)$", re.IGNORECASE)
+ENV_FILE = re.compile(r"^\.env(?:\..*)?$|.*\.env$", re.IGNORECASE)
+ENV_LINE = re.compile(r"^(\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*[=:])")
+
+
+def wanted(path: Path) -> bool:
+    """True for files the scanner reads: code and config extensions, key files, build/deploy files."""
+    return (path.suffix.lower() in EXTENSIONS or path.suffix.lower() in KEY_FILE_SUFFIXES
+            or path.name in KEY_FILE_NAMES or bool(BUILD_FILE.match(path.name)))
+
+
+def _excerpt(path: Path, line: str) -> str:
+    """Line shown as evidence. Values in .env files are hidden: they are often secrets."""
+    if ENV_FILE.match(path.name):
+        m = ENV_LINE.match(line)
+        return (m.group(1).strip() + " <value hidden>") if m else "<.env line hidden>"
+    return line.strip()[:300]
+
 
 SCHEMA_VERSION = "1.1.0"
 
@@ -23,7 +47,7 @@ def _candidates(root: Path, exclude: frozenset[Path] = frozenset(), include: fro
                 skip_dirs: frozenset[str] | set[str] = SKIP_DIRS) -> tuple[list[Path], int]:
     """Return files to scan and the number of files left out because of their type."""
     if root.is_file():
-        if root.is_symlink() or root.suffix.lower() not in EXTENSIONS:
+        if root.is_symlink() or not wanted(root):
             return [], 1
         return [root], 0
     scan, not_scanned = [], 0
@@ -33,7 +57,7 @@ def _candidates(root: Path, exclude: frozenset[Path] = frozenset(), include: fro
         # Only folders inside the target are checked, so a checkout at ~/build/app is scanned.
         if any(part in skip_dirs for part in p.relative_to(root).parts[:-1]):
             continue
-        if p.suffix.lower() in EXTENSIONS or p.resolve() in include:
+        if wanted(p) or p.resolve() in include:
             scan.append(p)
         else:
             not_scanned += 1
@@ -51,7 +75,7 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
     root = Path(target).expanduser().resolve()
     if not root.exists():
         raise FileNotFoundError(f"Target does not exist: {root}")
-    summary, findings = ScanSummary(), []
+    summary, findings = ScanSummary(), list[Finding]()
     candidates, summary.files_not_scanned = _candidates(
         root, frozenset(p.resolve() for p in exclude), frozenset(p.resolve() for p in include), skip_dirs)
     for path in candidates:
@@ -60,14 +84,26 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
                 summary.files_skipped += 1
                 continue
             raw = path.read_bytes()
-            content = raw.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
+        except OSError:
             summary.files_skipped += 1
             continue
-        summary.files_scanned += 1
         relative = str(path.relative_to(root)) if root.is_dir() else path.name
         digest = hashlib.sha256(raw).hexdigest()
-        for number, line in enumerate(content.splitlines(), 1):
+        try:
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            # Binary DER certificates and keys are parsed; any other binary file is skipped.
+            facts = der_file_facts(raw) if path.suffix.lower() in KEY_FILE_SUFFIXES else []
+            if not facts:
+                summary.files_skipped += 1
+                continue
+            summary.files_scanned += 1
+            findings.extend(_key_finding(f, relative, digest) for f in facts)
+            continue
+        summary.files_scanned += 1
+        facts, covered = pem_facts(content)
+        findings.extend(_key_finding(f, relative, digest) for f in facts)
+        for number, line in iter_lines_outside(content, covered):
             for rule in rules_for_line(line):
                 seed = f"{relative}:{number}:{rule.rule_id}:{digest}"
                 fid = hashlib.sha256(seed.encode()).hexdigest()[:16]
@@ -75,10 +111,25 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
                     fid, rule.rule_id, rule.title, rule.category, rule.algorithm_family,
                     rule.quantum_relevance, rule.severity, "low", "detected",
                     rule.rationale + " Lexical match only; runtime use is not established.",
-                    Evidence(relative, number, number, line.strip()[:300], digest),
+                    Evidence(relative, number, number, _excerpt(path, line), digest),
                     rule.remediation_hint))
     for finding in findings:
         summary.by_severity[finding.severity] = summary.by_severity.get(finding.severity, 0) + 1
     summary.findings = len(findings)
     return ScanReport(SCHEMA_VERSION, {"name": "pqdocket", "version": __version__},
                       utc_now(), str(root), summary, findings)
+
+
+def _key_finding(fact: KeyFact, relative: str, digest: str) -> Finding:
+    seed = f"{relative}:{fact.line}:{fact.rule_id}:{fact.family}:{digest}"
+    fid = hashlib.sha256(seed.encode()).hexdigest()[:16]
+    pqc = fact.relevance != "vulnerable_to_large_scale_shor"
+    hint = ("Record where this key or certificate is used and its expiry; this one already uses a "
+            "post-quantum algorithm." if pqc else
+            "Find who relies on this key or certificate and plan its replacement with ML-DSA/ML-KEM "
+            "or a hybrid; long-lived roots and keys come first.")
+    return Finding(fid, fact.rule_id, fact.title, fact.category, fact.family, fact.relevance,
+                   "info" if pqc else "high", "high", "detected",
+                   "Read from the key or certificate structure, not a text match. Presence in the "
+                   "repository does not show where it is deployed.",
+                   Evidence(relative, fact.line, fact.line, fact.excerpt, digest), hint)
