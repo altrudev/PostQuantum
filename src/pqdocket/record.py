@@ -91,8 +91,13 @@ def _run(args: list[str], what: str) -> subprocess.CompletedProcess[bytes]:
 
 # ---------------------------------------------------------------- canonical form
 
-def _no_floats(value: Any, where: str = "bundle") -> None:
+MAX_DEPTH = 64
+
+
+def _no_floats(value: Any, where: str = "bundle", depth: int = 0) -> None:
     """Keep the bundle to what JSON in Python and in browsers read identically."""
+    if depth > MAX_DEPTH:
+        raise RecordError(f"{where} is nested more than {MAX_DEPTH} levels deep")
     if isinstance(value, float):
         raise RecordError(f"{where} contains a number with a fraction; records allow integers only")
     if isinstance(value, int) and not isinstance(value, bool) and abs(value) > MAX_SAFE_INT:
@@ -101,10 +106,10 @@ def _no_floats(value: Any, where: str = "bundle") -> None:
         for k, v in value.items():
             if not isinstance(k, str) or not k.isascii():
                 raise RecordError(f"{where} has a key that is not plain ASCII text")
-            _no_floats(v, f"{where}.{k}")
+            _no_floats(v, f"{where}.{k}", depth + 1)
     elif isinstance(value, list):
         for i, v in enumerate(value):
-            _no_floats(v, f"{where}[{i}]")
+            _no_floats(v, f"{where}[{i}]", depth + 1)
 
 
 def canonical(value: Any) -> bytes:
@@ -326,6 +331,10 @@ def verify(record: dict[str, Any], expected_key_id: str | None = None) -> Verifi
     except (UnicodeDecodeError, ValueError, RecordError, RecursionError):
         bundle, same = {}, False
     out.add("Canonical form", same, "bundle is in canonical form" if same else "bundle is not canonical JSON")
+    kind = isinstance(bundle, dict) and bundle.get("bundle_type") == "pqdocket-verdicts" and \
+        type(bundle.get("bundle_version")) is int and bundle.get("bundle_version") == 1 and \
+        isinstance(bundle.get("verdicts"), dict)
+    out.add("Contents", kind, "pqdocket verdicts, bundle version 1" if kind else "not pqdocket verdicts")
     out.bundle = bundle if isinstance(bundle, dict) else {}
 
     kid = key_id(spki["ed25519"], spki["ml_dsa_65"])
@@ -420,7 +429,7 @@ def load_record(path: Path) -> Loaded:
         raise RecordError(f"{path}: a record is a .json or .html file")
     if path.stat().st_size > MAX_RECORD_BYTES:
         raise RecordError(f"{path} is too large to be a pqdocket record")
-    text = path.read_text("utf-8")
+    text = path.read_bytes().decode("utf-8")  # no newline translation: compared byte for byte
     page = None
     if suffix == ".json":
         raw = text
@@ -445,9 +454,12 @@ def load_record(path: Path) -> Loaded:
     return Loaded(record, page)
 
 
-def _is_record_file(path: Path) -> bool:
+def is_record_file(path: Path) -> bool:
+    """A well-formed record: .json with the exact record layout, or .html that is exactly the page
+    pqdocket makes for it. Such a file can hold nothing else, so leaving it out of a scan is safe."""
     try:
-        return _shape(load_record(path).record) is None
+        loaded = load_record(path)
+        return _shape(loaded.record) is None and loaded.page in (None, "exact")
     except (OSError, UnicodeDecodeError, RecordError):
         return False
 
@@ -458,7 +470,7 @@ def write_record(record: dict[str, Any], html_path: Path) -> Path:
         raise RecordError("the record name must end in .html (a .json copy is written next to it)")
     json_path = html_path.with_suffix(".json")
     for target in (html_path, json_path):
-        if (target.exists() or target.is_symlink()) and not _is_record_file(target):
+        if (target.exists() or target.is_symlink()) and not is_record_file(target):
             raise RecordError(f"{target} exists and is not a pqdocket record; choose another --record name")
     html_path.parent.mkdir(parents=True, exist_ok=True)
     html_path.write_text(render_html(record), encoding="utf-8")

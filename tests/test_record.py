@@ -145,7 +145,7 @@ def test_comment_hidden_checker_fails(tmp_path: Path, good: dict[str, Any]) -> N
     m = R.VERIFIER_TAG.search(html)
     assert m
     forged = html[:m.start()] + "<!--" + m.group(0) + "-->" + m.group(0).replace(
-        "renderBundle(canonOk ? bundle : {})", "renderBundle(FORGED)") + html[m.end():]
+        "renderBundle(kindOk ? bundle : {})", "renderBundle(FORGED)") + html[m.end():]
     page = tmp_path / "attack.html"
     page.write_text(forged, encoding="utf-8")
     assert main(["verify", str(page), "--key-id", good["signer"]["key_id"]]) == 1
@@ -224,7 +224,8 @@ def _sign_raw(data: bytes, keys: Path) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("data", [b'{"a":1,"a":2}', b'{"b":1,"a":2}', b'{"a": 1}', b'{"a":1.5}',
-                                  b'{"a":9007199254740993}', '{"\u00e9":1}'.encode()])
+                                  b'{"a":9007199254740993}', '{"\u00e9":1}'.encode(), b'{"a":"\\ud800"}',
+                                  b"[1,2]", b'"x"', b'{"a":true}', b"[" * 70 + b"]" * 70])
 def test_non_canonical_signed_bundles_refused(keys: Path, data: bytes) -> None:
     assert not R.verify(_sign_raw(data, keys)).ok
 
@@ -277,6 +278,21 @@ def test_empty_key_id_refused(tmp_path: Path, good: dict[str, Any]) -> None:
     rec = tmp_path / "r.json"
     rec.write_text(json.dumps(good), encoding="utf-8")
     assert main(["verify", str(rec), "--key-id", ""]) == 2
+
+
+def test_saved_records_are_not_project_evidence(tmp_path: Path, good: dict[str, Any]) -> None:
+    # Re-review finding: a committed record's ML-DSA fields counted as the project's PQC signing.
+    from pqdocket.evidence import gather
+    R.write_record(good, tmp_path / "rec.html")
+    ctx = gather(tmp_path, [], set())
+    assert ctx.report.summary.files_scanned == 0
+    assert {p.name for p in ctx.excluded} == {"rec.html", "rec.json"}
+
+
+def test_crlf_page_copy_is_not_exact(tmp_path: Path, good: dict[str, Any]) -> None:
+    page = tmp_path / "r.html"
+    page.write_bytes(R.render_html(good).replace("\n", "\r\n").encode())
+    assert R.load_record(page).page != "exact"
 
 
 def test_marker_fields_do_not_hide_project_files(tmp_path: Path) -> None:

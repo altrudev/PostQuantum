@@ -15,10 +15,11 @@ Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
   - verify: kind by extension; .html must equal render_html(record) byte-for-byte; strict record shape (exact fields, int version, empty stamps, duplicate keys/NaN refused); prints signed verdicts.
   - Ed25519 small-order/non-canonical keys refused (Python, JS, VERIFY.md recipe); key ID is full SHA-256; canonical check in the page; payload escapes < > &; page starts as 'Not checked'.
   - Content-based exclusion of record files removed; every excluded file is named in the verdict limits.
+  - Re-review: all earlier findings fixed; new MEDIUM (a saved record counted as PQC-signing evidence in later scans) fixed by excluding only strictly well-formed records (exact shape / exact page), named in limits; JS now refuses lone surrogates, >64-level nesting and non-verdict bundles like Python; pages compared without newline translation.
   - keygen in a private temp folder + rename, refuses shared folders; write_record never replaces non-record files; empty --key-id refused.
 
 ## Next
-1. Reviewer re-checks the fixes; then Val merges PR #12.
+1. Val merges PR #12 (review + re-review done, all findings fixed).
 2. F2 stamps: FreeTSA + OpenTimestamps, opt-in --stamp, reuse PWX spike/lib/pwx-tsa.mjs / pwx-ots.mjs.
 3. Release 0.5.0 with scripts/release.sh --publish when Val says; then sign releases with the same scheme.
 

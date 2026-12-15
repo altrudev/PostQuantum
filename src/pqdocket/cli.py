@@ -111,8 +111,9 @@ def _verify(path: Path, key_id: str | None) -> int:
             print("Who signed it is not checked: pass --key-id with the ID the signer gave you.")
         return 0
     if result.ok:
-        print("\nNOT VALID AS A PAGE: the signed record inside is genuine (verdicts above), but the page "
-              "around it was changed. Use the .json copy or the verdicts printed here.")
+        print("\nNOT VALID AS A PAGE: the first signed record found in the file is genuine (verdicts above), "
+              "but the page was changed, so what a browser shows may differ. Use the .json copy or the "
+              "verdicts printed here.")
         return 1
     print("\nNOT VALID: " + "; ".join(result.problems))
     return 1

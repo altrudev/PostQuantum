@@ -38,7 +38,7 @@
 - [x] Self-verifying offline HTML record - check: scripts/browser_check.py (3 engines)
 - [x] Tamper tests, OpenSSL-only recipe test
 - [x] Independent review: 2 HIGH, 5 MEDIUM, LOWs - all fixed with tests
-- [ ] Reviewer re-check of the fixes
+- [x] Reviewer re-check: earlier findings fixed; 1 new MEDIUM + LOWs fixed
 - [ ] FreeTSA + OpenTimestamps stamps (opt-in --stamp), backdating via stamps
 - [ ] Sign releases with the same scheme in scripts/release.sh
 

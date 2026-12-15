@@ -41,15 +41,18 @@
     Object.keys(o).sort().join(",") === [...names].sort().join(",");
 
   // Same rules as pqdocket's canonical(): sorted ASCII keys, no spaces, integers only.
-  const canon = (v) => {
-    if (Array.isArray(v)) return "[" + v.map(canon).join(",") + "]";
+  const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  const canon = (v, depth = 0) => {
+    if (depth > 64) throw new Error("nested too deep");
+    if (Array.isArray(v)) return "[" + v.map((x) => canon(x, depth + 1)).join(",") + "]";
     if (v && typeof v === "object") {
       return "{" + Object.keys(v).sort().map((k) => {
         if (!/^[\x00-\x7f]*$/.test(k)) throw new Error("non-ASCII key");
-        return JSON.stringify(k) + ":" + canon(v[k]);
+        return JSON.stringify(k) + ":" + canon(v[k], depth + 1);
       }).join(",") + "}";
     }
     if (typeof v === "number" && !Number.isSafeInteger(v)) throw new Error("not an exact integer");
+    if (typeof v === "string" && LONE_SURROGATE.test(v)) throw new Error("broken text");
     return JSON.stringify(v);
   };
 
@@ -167,7 +170,10 @@
       const again = enc.encode(canon(bundle));
       canonOk = same(again, data);  // duplicate keys, spacing or key order would change the bytes
     } catch { /* reported below */ }
-    renderBundle(canonOk ? bundle : {});
+    const kindOk = canonOk && bundle && typeof bundle === "object" && !Array.isArray(bundle) &&
+      bundle.bundle_type === "pqdocket-verdicts" && bundle.bundle_version === 1 &&
+      bundle.verdicts && typeof bundle.verdicts === "object" && !Array.isArray(bundle.verdicts);
+    renderBundle(kindOk ? bundle : {});
 
     if (!globalThis.crypto || !crypto.subtle) {
       check("Content hash", "skip", "this browser offers no Web Crypto here");
@@ -179,6 +185,7 @@
 
     check("Canonical form", canonOk ? "pass" : "fail", canonOk ? "verdicts are in canonical form"
       : "verdicts are not in canonical form, so what is shown might not be what was signed");
+    check("Contents", kindOk ? "pass" : "fail", kindOk ? "pqdocket verdicts, bundle version 1" : "not pqdocket verdicts");
 
     const kid = hex(await sha256(concat(enc.encode(KEY_DOMAIN), keys.ed25519, keys.ml_dsa_65)));
     const kidOk = record.signer.key_id === kid;
@@ -227,7 +234,7 @@
       const warn = el("p", "untrusted", "These verdicts failed the checks above. Don't rely on them.");
       $("verdicts").before(warn);
       setStatus("bad", "Don't trust this record", "It was changed after signing, or the signatures are not genuine. See the failed checks below.");
-    } else if (results.filter((r) => r === "pass").length >= 5) {
+    } else if (results.filter((r) => r === "pass").length >= 6) {
       setStatus("ok", "Unchanged since signing", `Both signatures (Ed25519 and post-quantum ML-DSA-65) are valid for signer key ${kid}. Check that key ID with the operator.`);
     } else {
       setStatus("warn", "Couldn't fully check this record here", "Some checks can't run in this browser. Run pqdocket verify on this file instead.");
