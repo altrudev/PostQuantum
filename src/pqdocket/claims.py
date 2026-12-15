@@ -371,7 +371,7 @@ def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
         "evaluated_at": utc_now(),
         "target": str(ctx.root),
         "signed": False,
-        "signing_note": "Unsigned. Signing is opt-in and done with your own key (planned, R4).",
+        "signing_note": "Unsigned. To sign with your own key: pqdocket keygen, then pqdocket check --sign.",
         "inputs": {
             "scan_schema_version": ctx.report.schema_version,
             "files_scanned": s.files_scanned, "files_skipped": s.files_skipped,

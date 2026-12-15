@@ -112,6 +112,17 @@ class Context:
 
 # ---------------------------------------------------------------- gathering
 
+def _is_own_record_page(path: Path) -> bool:
+    """A signed record page made by pqdocket (it carries the record and its checker inline)."""
+    try:
+        if path.stat().st_size > MAX_MARKER_BYTES:
+            return False
+        text = path.read_text("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return 'id="pqdocket-record"' in text and 'id="pqdocket-verifier"' in text
+
+
 def _is_own_output(path: Path) -> bool:
     """pqdocket's own JSON outputs, recognised by content, never by file name alone."""
     try:
@@ -125,6 +136,8 @@ def _is_own_output(path: Path) -> bool:
     for key in ("tool", "scanner", "generator"):
         if isinstance(data.get(key), dict) and data[key].get("name") == "pqdocket":
             return True
+    if data.get("format") in ("pqdocket-record", "pqdocket-public-key"):
+        return True
     if "pqdocket_claims_version" in data or data.get("record_type") == "pqdocket-release-evidence":
         return True
     meta = data.get("metadata")
@@ -201,6 +214,7 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
         records.extend(recs)
 
     excluded |= {p.resolve() for p in files if p.suffix.lower() == ".json" and _is_own_output(p)}
+    excluded |= {p.resolve() for p in files if p.suffix.lower() == ".html" and _is_own_record_page(p)}
     files = [p for p in files if p.resolve() not in excluded]
 
     # Build files, manifests and key files get the full crypto rules too, not just their own patterns.

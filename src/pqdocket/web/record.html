@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>pqdocket evidence record</title>
+<style>{{STYLE}}</style>
+</head>
+<body>
+<header class="top">
+  <p class="brand">pqdocket evidence record</p>
+  <p class="version">made with pqdocket {{VERSION}}</p>
+</header>
+<main>
+  <section id="status" class="status checking" aria-live="polite">
+    <h1 id="status-title">Checking this record…</h1>
+    <p id="status-text">The checks run in this page, offline. Nothing is sent anywhere.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="checks-h">
+    <h2 id="checks-h">Checks</h2>
+    <ul id="checks" class="checks"></ul>
+    <div class="pin">
+      <label for="expected">Signer key ID you expect (from the operator, not from this page)</label>
+      <input id="expected" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. 3f2a 91c0 …">
+      <p id="pin-result" class="pin-result" aria-live="polite">Without it, this page proves the record is unchanged, not who signed it.</p>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="verdicts-h">
+    <h2 id="verdicts-h">Verdicts</h2>
+    <dl id="meta" class="meta"></dl>
+    <div id="verdicts"></div>
+  </section>
+
+  <section class="panel note" aria-labelledby="limits-h">
+    <h2 id="limits-h">What this record does and doesn't show</h2>
+    <ul>
+      <li>It shows what pqdocket found in the files it read, on the date shown. It is not a certification.</li>
+      <li>The operator signed it with their own key. The pqdocket authors don't sign or vouch for any record.</li>
+      <li>A page can be replaced as a whole, checks included. For anything that matters, run <code>pqdocket verify</code> on this file or follow the OpenSSL steps in the project's docs/VERIFY.md.</li>
+    </ul>
+  </section>
+</main>
+<script type="application/json" id="pqdocket-record">{{RECORD}}</script>
+<script id="pqdocket-verifier">{{VERIFIER}}</script>
+</body>
+</html>

@@ -18,6 +18,18 @@ from .claims import (
     save_claims,
 )
 from .evidence import gather
+from .record import (
+    RecordError,
+    default_keys_dir,
+    format_key_id,
+    keygen,
+    load_record,
+    make_bundle,
+    sign,
+    verifier_sha256,
+    verify,
+    write_record,
+)
 from .scanner import scan_path
 
 MARKS = {"verified": "[ok]", "partial": "[~]", "unknown": "[?]", "not_compliant": "[x]"}
@@ -38,7 +50,7 @@ def _claims_path(target: Path, explicit: str | None) -> Path:
     return (target if target.is_dir() else target.parent) / CLAIMS_FILE
 
 
-def _print_verdicts(result: dict[str, Any], details: bool) -> None:
+def _print_verdicts(result: dict[str, Any], details: bool, signing: bool = False) -> None:
     rows = result["verdicts"]
     name = Path(result["target"]).name or result["target"]
     print(f"pqdocket check - {name} - {len(rows)} claim(s)\n")
@@ -59,9 +71,47 @@ def _print_verdicts(result: dict[str, Any], details: bool) -> None:
         print()
     counts = ", ".join(f"{n} {LABELS[k].lower()}" for k, n in result["summary"].items() if n)
     print(f"Summary: {counts or 'no claims enabled'}")
-    print(result["signing_note"])
+    if not signing:
+        print(result["signing_note"])
     if result["inputs"]["cbom_errors"]:
         print("CBOM files skipped: " + "; ".join(result["inputs"]["cbom_errors"]))
+
+
+def _write_signed(result: dict[str, Any], record_path: str, keys: str | None) -> None:
+    folder = Path(keys).expanduser() if keys else default_keys_dir()
+    record = sign(make_bundle(result), folder)
+    html = Path(record_path)
+    if html.suffix.lower() != ".html":
+        raise RecordError("--record must end in .html (the .json copy is written next to it)")
+    json_path = write_record(record, html)
+    print(f"Signed record written to {html} and {json_path}")
+    print(f"Signer key ID: {format_key_id(record['signer']['key_id'])}")
+
+
+def _verify(path: Path, key_id: str | None) -> int:
+    record, script = load_record(path)
+    result = verify(record, key_id)
+    for name, passed, detail in result.checks:
+        print(f"{'[ok]' if passed else '[x] '} {name}: {detail}")
+    if script is not None:
+        import hashlib
+        same = hashlib.sha256(script.encode("utf-8")).hexdigest() == verifier_sha256()
+        print(f"{'[ok]' if same else '[!] '} Page's own checker: "
+              + ("same code as this pqdocket" if same else
+                 "differs from this pqdocket's (made by another version, or edited); trust this command's result, "
+                 "not the page"))
+    stamps = record.get("stamps") or []
+    print(f"[--] Outside time stamps: {len(stamps) or 'none'}"
+          + ("" if stamps else " (the signing time is the signer's own statement)"))
+    bundle = result.bundle
+    if result.ok:
+        print(f"\nValid: unchanged since signing, signed by key {format_key_id(result.key_id)}"
+              f" at {bundle.get('created_at', '?')} (signer's clock).")
+        if not result.key_pinned:
+            print("Who signed it is not checked: pass --key-id with the ID the signer gave you.")
+        return 0
+    print("\nNOT VALID: " + "; ".join(result.problems))
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,6 +127,23 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--no-save", action="store_true", help="do not create or update the claims file")
     check.add_argument("--details", action="store_true", help="show all evidence, disproof checks and limits")
     check.add_argument("--output", help="write the full verdicts as JSON")
+    check.add_argument("--sign", action="store_true",
+                       help="also write a signed, self-checking record (needs a key: pqdocket keygen)")
+    check.add_argument("--record", default="pqdocket-record.html",
+                       help="where --sign writes the record (default: pqdocket-record.html, plus .json)")
+    check.add_argument("--keys", help="signing key folder (default: ~/.config/pqdocket/keys)")
+
+    kg = sub.add_parser("keygen", help="Make your own signing key (Ed25519 + ML-DSA-65) for records")
+    kg.add_argument("--keys", help="key folder (default: ~/.config/pqdocket/keys)")
+
+    sg = sub.add_parser("sign", help="Sign verdicts saved with check --output as a record")
+    sg.add_argument("verdicts", help="verdicts JSON from pqdocket check --output")
+    sg.add_argument("--record", default="pqdocket-record.html")
+    sg.add_argument("--keys", help="signing key folder (default: ~/.config/pqdocket/keys)")
+
+    vf = sub.add_parser("verify", help="Check a signed record (.html or .json)")
+    vf.add_argument("record")
+    vf.add_argument("--key-id", help="the signer key ID you expect (get it from the signer, not the record)")
 
     claim = sub.add_parser("claim", help='Add a claim in plain English, e.g. "api.example.com uses hybrid ML-KEM"')
     claim.add_argument("text")
@@ -95,7 +162,20 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     try:
-        if args.command == "import":
+        if args.command == "keygen":
+            keys = Path(args.keys).expanduser() if args.keys else default_keys_dir()
+            public = keygen(keys)
+            print(f"Signing key made in {keys} (Ed25519 + ML-DSA-65). Keep the .pem files private.")
+            print(f"Key ID: {format_key_id(public['key_id'])}")
+            print("Publish this key ID where people who check your records can find it.")
+        elif args.command == "sign":
+            result = json.loads(Path(args.verdicts).read_text("utf-8"))
+            if not isinstance(result, dict) or "verdicts" not in result:
+                raise RecordError(f"{args.verdicts} is not verdicts from pqdocket check --output")
+            _write_signed(result, args.record, args.keys)
+        elif args.command == "verify":
+            return _verify(Path(args.record), args.key_id)
+        elif args.command == "import":
             _emit(import_cboms(args.cboms).to_dict(), args.output, "Inventory")
         elif args.command == "scan":
             report = scan_path(args.target)
@@ -114,21 +194,27 @@ def main(argv: list[str] | None = None) -> int:
             target = Path(args.target).expanduser().resolve()
             path = _claims_path(target, args.claims)
             exclude = {path} | ({Path(args.output)} if args.output else set())
+            if args.sign:
+                record = Path(args.record)
+                exclude |= {record, record.with_suffix(".json")}
             ctx = gather(target, [Path(p) for p in args.cbom], exclude=exclude, exclude_globs=args.exclude)
             claims, added = merge(load_claims(path), propose(ctx))
             if not args.no_save and (added or not path.exists()):
                 save_claims(path, claims)
                 print(f"Saved {len(added)} new claim(s) to {path}\n")
             result = evaluate(claims, ctx)
-            _print_verdicts(result, args.details)
+            _print_verdicts(result, args.details, args.sign)
             if args.output:
                 Path(args.output).write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n",
                                              encoding="utf-8")
                 print(f"Verdicts written to {args.output}")
+            if args.sign:
+                _write_signed(result, args.record, args.keys)
     except BrokenPipeError:  # output piped into e.g. `head`
         return 0
-    except (OSError, ValueError) as exc:  # CbomError and ClaimError are ValueErrors
-        kind = "import" if isinstance(exc, CbomError) else "claim" if isinstance(exc, ClaimError) else "error"
+    except (OSError, ValueError) as exc:  # CbomError, ClaimError and RecordError are ValueErrors
+        kind = ("import" if isinstance(exc, CbomError) else "claim" if isinstance(exc, ClaimError)
+                else "record" if isinstance(exc, RecordError) else "error")
         print(f"pqdocket: {kind}: {exc}", file=sys.stderr)
         return 2
     return 0

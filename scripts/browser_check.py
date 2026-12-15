@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Open signed records in Chromium, Firefox and WebKit from file:// with networking off, and check
+that the page's verdict matches `pqdocket verify` for good and tampered records.
+
+Optional dev check: needs Python Playwright with its browsers installed (not a pqdocket
+dependency). Run with a Python that has it, e.g.:
+  ~/PWX/spike/.venv/bin/python scripts/browser_check.py
+"""
+from __future__ import annotations
+
+import base64
+import copy
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from playwright.sync_api import sync_playwright
+
+from pqdocket import record as R
+
+SAMPLE = {"schema_version": "1.0.0", "tool": {"name": "pqdocket", "version": "test"},
+          "evaluated_at": "2026-12-15T00:00:00+00:00", "target": "/srv/demo-app", "signed": False,
+          "signing_note": "", "inputs": {"files_scanned": 3, "files_skipped": 0, "files_not_scanned": 1,
+                                         "cbom_sources": [], "cbom_errors": []},
+          "summary": {"verified": 0, "partial": 0, "unknown": 1, "not_compliant": 0},
+          "verdicts": [{"statement": "<img src=x onerror=alert(1)> uses no classical key exchange",
+                        "verdict": "unknown", "headline": "RSA found at app.py:2",
+                        "evidence": ["RSA at app.py:2"], "missing": [{"what": "CBOM", "next_step": "run CBOMkit"}],
+                        "disproof": [], "limitations": ["Lexical only."]}]}
+
+
+def _flip(b64: str, index: int = 10) -> str:
+    raw = bytearray(base64.b64decode(b64))
+    raw[index] ^= 1
+    return base64.b64encode(bytes(raw)).decode()
+
+
+def cases(keys: Path, other: Path) -> dict[str, tuple[dict[str, Any], str, bool]]:
+    """name -> (record, expected page status, CLI valid?)"""
+    good = R.sign(R.make_bundle(SAMPLE), keys)
+    out: dict[str, tuple[dict[str, Any], str, bool]] = {"good": (good, "ok", True)}
+    bad = copy.deepcopy(good)
+    data = json.loads(base64.b64decode(bad["bundle"]))
+    data["verdicts"]["verdicts"][0]["verdict"] = "verified"
+    bad["bundle"] = base64.b64encode(R.canonical(data)).decode()
+    out["changed verdict"] = (bad, "bad", False)
+    bad2 = copy.deepcopy(bad)
+    bad2["sha256"] = __import__("hashlib").sha256(base64.b64decode(bad2["bundle"])).hexdigest()
+    out["changed verdict, hash updated"] = (bad2, "bad", False)
+    for alg in ("ed25519", "ml_dsa_65"):
+        b = copy.deepcopy(good)
+        b["signatures"][alg] = _flip(b["signatures"][alg])
+        out[f"broken {alg} signature"] = (b, "bad", False)
+    b = copy.deepcopy(good)
+    b["signer"]["ml_dsa_65"] = R.load_public(other)["ml_dsa_65"]
+    out["swapped ML-DSA key"] = (b, "bad", False)
+    stranger = R.sign(R.make_bundle(SAMPLE), other)
+    out["re-signed by another key"] = (stranger, "ok", True)  # valid; the pin catches it
+    return out
+
+
+def main() -> int:
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        keys, other = base / "k1", base / "k2"
+        R.keygen(keys)
+        R.keygen(other)
+        expected_id = R.load_public(keys)["key_id"]
+        pages = {}
+        for name, (rec, status, cli_ok) in cases(keys, other).items():
+            path = base / (name.replace(" ", "_").replace(",", "") + ".html")
+            path.write_text(R.render_html(rec), encoding="utf-8")
+            pages[name] = (path, status)
+            got = R.verify(rec).ok
+            if got != cli_ok:
+                failures += 1
+                print(f"CLI  {name}: expected valid={cli_ok}, got {got}")
+        with sync_playwright() as p:
+            for engine in (p.chromium, p.firefox, p.webkit):
+                browser = engine.launch()
+                ctx = browser.new_context(offline=True)
+                for name, (path, want) in pages.items():
+                    page = ctx.new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
+                    page.on("console", lambda m, errors=errors: errors.append(m.text) if m.type == "error" else None)
+                    dialogs: list[str] = []
+                    page.on("dialog", lambda d, dialogs=dialogs: (dialogs.append(d.message), d.dismiss()))
+                    page.goto(path.as_uri())
+                    page.wait_for_function("!document.getElementById('status').classList.contains('checking')",
+                                           timeout=20000)
+                    status = page.eval_on_selector("#status", "e => e.className.replace('status ', '')")
+                    marks = page.eval_on_selector_all(".checks .mark", "els => els.map(e => e.textContent)")
+                    page.fill("#expected", expected_id)
+                    pin = page.eval_on_selector("#pin-result", "e => e.className")
+                    want_pin = "pass" if name == "good" else None
+                    ok = status == want and not dialogs and not errors
+                    if name == "re-signed by another key":
+                        ok = ok and "fail" in pin
+                    if want_pin:
+                        ok = ok and want_pin in pin
+                    if name == "good":
+                        page.set_viewport_size({"width": 360, "height": 800})
+                        page.screenshot(path=str(ROOT / f"release-out/record-{engine.name}-360.png"), full_page=True) \
+                            if os.environ.get("PQDOCKET_SCREENSHOTS") else None
+                    print(f"{'ok  ' if ok else 'FAIL'} {engine.name:8} {name:32} page={status:5} {'/'.join(marks)}"
+                          + (f" errors={errors}" if errors else "") + (f" dialogs={dialogs}" if dialogs else ""))
+                    failures += not ok
+                    page.close()
+                browser.close()
+    print("browser check:", "all passed" if not failures else f"{failures} failed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
