@@ -37,7 +37,8 @@
 - [x] Canonical bundle + hash, keygen, sign/verify via openssl - check: tests/test_record.py
 - [x] Self-verifying offline HTML record - check: scripts/browser_check.py (3 engines)
 - [x] Tamper tests, OpenSSL-only recipe test
-- [ ] Independent review (needs Val's OK to run a reviewer)
+- [x] Independent review: 2 HIGH, 5 MEDIUM, LOWs - all fixed with tests
+- [ ] Reviewer re-check of the fixes
 - [ ] FreeTSA + OpenTimestamps stamps (opt-in --stamp), backdating via stamps
 - [ ] Sign releases with the same scheme in scripts/release.sh
 

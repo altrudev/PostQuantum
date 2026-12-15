@@ -45,7 +45,7 @@ pqdocket keygen                 # once: your own Ed25519 + ML-DSA-65 key, kept i
 pqdocket check . --sign         # writes pqdocket-record.html and pqdocket-record.json
 pqdocket verify pqdocket-record.html --key-id "<the signer's key ID>"
 ```
-A record is the verdicts, content-hashed and signed with both Ed25519 and the post-quantum ML-DSA-65; both must verify. Open the HTML anywhere, offline, and it checks itself in the browser (Chrome, Edge, Firefox, Safari); `pqdocket verify` or plain OpenSSL give the same answer ([docs/VERIFY.md](docs/VERIFY.md)). Signing and verifying use the `openssl` program, version 3.5 or later. The key is yours: the pqdocket authors never sign or vouch for verdicts. Outside time stamps (FreeTSA, OpenTimestamps) are next; until then the signing time is the signer's own statement.
+A record is the verdicts, content-hashed and signed with both Ed25519 and the post-quantum ML-DSA-65; both must verify. Open the HTML anywhere, offline, and it checks itself in the browser (Chrome, Edge, Firefox, Safari). A page can be rewritten as a whole, so when it matters use `pqdocket verify` (which also rejects any page that isn't exactly what pqdocket makes) or the OpenSSL-only steps in [docs/VERIFY.md](docs/VERIFY.md). Signing and verifying use the `openssl` program, version 3.5 or later. The key is yours: the pqdocket authors never sign or vouch for verdicts. Outside time stamps (FreeTSA, OpenTimestamps) are next; until then the signing time is the signer's own statement. Share your full key ID (64 hex characters) where people checking your records can find it.
 
 ## Working with CBOMs
 pqdocket reads and writes CycloneDX CBOMs, so it works with the inventories other scanners already produce.

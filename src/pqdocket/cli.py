@@ -26,7 +26,6 @@ from .record import (
     load_record,
     make_bundle,
     sign,
-    verifier_sha256,
     verify,
     write_record,
 )
@@ -81,35 +80,40 @@ def _write_signed(result: dict[str, Any], record_path: str, keys: str | None) ->
     folder = Path(keys).expanduser() if keys else default_keys_dir()
     record = sign(make_bundle(result), folder)
     html = Path(record_path)
-    if html.suffix.lower() != ".html":
-        raise RecordError("--record must end in .html (the .json copy is written next to it)")
     json_path = write_record(record, html)
     print(f"Signed record written to {html} and {json_path}")
     print(f"Signer key ID: {format_key_id(record['signer']['key_id'])}")
 
 
 def _verify(path: Path, key_id: str | None) -> int:
-    record, script = load_record(path)
-    result = verify(record, key_id)
+    if key_id is not None and not key_id.strip():
+        raise RecordError("--key-id is empty; give the full key ID the signer published")
+    loaded = load_record(path)
+    result = verify(loaded.record, key_id)
     for name, passed, detail in result.checks:
         print(f"{'[ok]' if passed else '[x] '} {name}: {detail}")
-    if script is not None:
-        import hashlib
-        same = hashlib.sha256(script.encode("utf-8")).hexdigest() == verifier_sha256()
-        print(f"{'[ok]' if same else '[!] '} Page's own checker: "
-              + ("same code as this pqdocket" if same else
-                 "differs from this pqdocket's (made by another version, or edited); trust this command's result, "
-                 "not the page"))
-    stamps = record.get("stamps") or []
-    print(f"[--] Outside time stamps: {len(stamps) or 'none'}"
-          + ("" if stamps else " (the signing time is the signer's own statement)"))
+    page_ok = loaded.page in (None, "exact")
+    if loaded.page is not None:
+        print("[ok] Page: exactly what this pqdocket makes for the signed record" if page_ok
+              else f"[x]  Page: {loaded.page}; what it shows can't be trusted")
+    print("[--] Outside time stamps: none (the signing time is the signer's own statement)")
     bundle = result.bundle
+    verdicts = bundle.get("verdicts", {}) if isinstance(bundle.get("verdicts"), dict) else {}
     if result.ok:
+        print("\nSigned verdicts:")
+        for v in verdicts.get("verdicts", []):
+            if isinstance(v, dict):
+                print(f"  {LABELS.get(str(v.get('verdict')), v.get('verdict'))}: {v.get('statement')}")
+    if result.ok and page_ok:
         print(f"\nValid: unchanged since signing, signed by key {format_key_id(result.key_id)}"
               f" at {bundle.get('created_at', '?')} (signer's clock).")
         if not result.key_pinned:
             print("Who signed it is not checked: pass --key-id with the ID the signer gave you.")
         return 0
+    if result.ok:
+        print("\nNOT VALID AS A PAGE: the signed record inside is genuine (verdicts above), but the page "
+              "around it was changed. Use the .json copy or the verdicts printed here.")
+        return 1
     print("\nNOT VALID: " + "; ".join(result.problems))
     return 1
 

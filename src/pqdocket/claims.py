@@ -195,7 +195,23 @@ def _scope_note(ctx: Context) -> str:
         note += f" Dependency folders not read: {', '.join(ctx.dependency_dirs[:3])}."
     if ctx.records:
         note += f" CBOM evidence from {ctx.cbom_tools} is taken as given; pqdocket does not re-run that tool."
+    left_out = sorted(_rel(ctx.root, p) for p in ctx.excluded if _inside(ctx.root, p))
+    if left_out:
+        shown = ", ".join(left_out[:5]) + (f" and {len(left_out) - 5} more" if len(left_out) > 5 else "")
+        note += f" Not read (claims file, pqdocket's own outputs, --exclude, CBOM inputs): {shown}."
     return note
+
+
+def _inside(root: Path, path: Path) -> bool:
+    try:
+        path.relative_to(root if root.is_dir() else root.parent)
+        return True
+    except ValueError:
+        return False
+
+
+def _rel(root: Path, path: Path) -> str:
+    return str(path.relative_to(root if root.is_dir() else root.parent))
 
 
 def _coverage_gap(ctx: Context) -> dict[str, str] | None:

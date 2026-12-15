@@ -37,6 +37,34 @@
     return out;
   };
   const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const keysAre = (o, names) => o && typeof o === "object" && !Array.isArray(o) &&
+    Object.keys(o).sort().join(",") === [...names].sort().join(",");
+
+  // Same rules as pqdocket's canonical(): sorted ASCII keys, no spaces, integers only.
+  const canon = (v) => {
+    if (Array.isArray(v)) return "[" + v.map(canon).join(",") + "]";
+    if (v && typeof v === "object") {
+      return "{" + Object.keys(v).sort().map((k) => {
+        if (!/^[\x00-\x7f]*$/.test(k)) throw new Error("non-ASCII key");
+        return JSON.stringify(k) + ":" + canon(v[k]);
+      }).join(",") + "}";
+    }
+    if (typeof v === "number" && !Number.isSafeInteger(v)) throw new Error("not an exact integer");
+    return JSON.stringify(v);
+  };
+
+  // Ed25519 keys of small order verify any signature; refuse them (and y >= p) like pqdocket does.
+  const P = (1n << 255n) - 19n;
+  const leInt = (bytes) => bytes.reduceRight((n, b) => (n << 8n) | BigInt(b), 0n);
+  const SMALL_Y = new Set([0n, 1n, P - 1n,
+    leInt(unhex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05")),
+    leInt(unhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"))]);
+  const weakEd25519 = (raw) => {
+    const y = Uint8Array.from(raw);
+    y[31] &= 0x7f;
+    const n = leInt(y);
+    return n >= P || SMALL_Y.has(n);
+  };
   const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const groupId = (id) => id.replace(/(.{4})(?=.)/g, "$1 ");
   const normId = (s) => s.replace(/[\s:-]/g, "").toLowerCase();
@@ -101,8 +129,16 @@
       check("Format", "fail", "the record in this page is not valid JSON");
       return finish();
     }
-    if (!record || record.format !== "pqdocket-record" || record.version !== 1) {
-      check("Format", "fail", "not a version 1 pqdocket record");
+    if (!keysAre(record, ["format", "version", "bundle", "sha256", "signer", "signatures", "stamps"]) ||
+        record.format !== "pqdocket-record" || record.version !== 1 ||
+        !keysAre(record.signer, ["key_id", "ed25519", "ml_dsa_65"]) ||
+        !keysAre(record.signatures, ["ed25519", "ml_dsa_65"]) ||
+        !/^[0-9a-f]{64}$/.test(String(record.sha256)) || !/^[0-9a-f]{64}$/.test(String(record.signer.key_id))) {
+      check("Format", "fail", "not a well-formed version 1 pqdocket record");
+      return finish();
+    }
+    if (!Array.isArray(record.stamps) || record.stamps.length) {
+      check("Format", "fail", "carries time stamps, which this page can't check");
       return finish();
     }
     let data, keys = {}, sigs = {};
@@ -114,6 +150,9 @@
         if (spki.length !== prefix.length / 2 + size || !same(spki.subarray(0, prefix.length / 2), unhex(prefix))) {
           throw new Error(`${alg} public key has the wrong form`);
         }
+        if (alg === "ed25519" && weakEd25519(spki.subarray(spki.length - 32))) {
+          throw new Error("Ed25519 public key is a weak (small-order or non-canonical) point");
+        }
         keys[alg] = spki;
         sigs[alg] = b64((record.signatures || {})[alg]);
       }
@@ -122,9 +161,13 @@
       return finish();
     }
 
-    let bundle = {};
-    try { bundle = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data)); } catch { /* shown below */ }
-    renderBundle(bundle);
+    let bundle = {}, canonOk = false;
+    try {
+      bundle = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
+      const again = enc.encode(canon(bundle));
+      canonOk = same(again, data);  // duplicate keys, spacing or key order would change the bytes
+    } catch { /* reported below */ }
+    renderBundle(canonOk ? bundle : {});
 
     if (!globalThis.crypto || !crypto.subtle) {
       check("Content hash", "skip", "this browser offers no Web Crypto here");
@@ -134,7 +177,10 @@
     const hashOk = digest === record.sha256;
     check("Content hash", hashOk ? "pass" : "fail", hashOk ? "SHA-256 " + digest : "the verdicts were changed after signing");
 
-    const kid = hex(await sha256(concat(enc.encode(KEY_DOMAIN), keys.ed25519, keys.ml_dsa_65))).slice(0, 32);
+    check("Canonical form", canonOk ? "pass" : "fail", canonOk ? "verdicts are in canonical form"
+      : "verdicts are not in canonical form, so what is shown might not be what was signed");
+
+    const kid = hex(await sha256(concat(enc.encode(KEY_DOMAIN), keys.ed25519, keys.ml_dsa_65)));
     const kidOk = record.signer.key_id === kid;
     check("Signer key ID", kidOk ? "pass" : "fail", kidOk ? groupId(kid) : "the stated key ID does not match the keys");
 
@@ -155,9 +201,7 @@
     } catch {
       check("ML-DSA-65 signature", "fail", "does not verify");
     }
-    check("Outside time stamps", "skip", (record.stamps || []).length
-      ? "this page can't check time stamps yet; use pqdocket verify"
-      : "none: the signing time is the signer's own statement");
+    check("Outside time stamps", "skip", "none: the signing time is the signer's own statement");
 
     const input = $("expected");
     const pin = () => {
@@ -183,7 +227,7 @@
       const warn = el("p", "untrusted", "These verdicts failed the checks above. Don't rely on them.");
       $("verdicts").before(warn);
       setStatus("bad", "Don't trust this record", "It was changed after signing, or the signatures are not genuine. See the failed checks below.");
-    } else if (results.filter((r) => r === "pass").length >= 4) {
+    } else if (results.filter((r) => r === "pass").length >= 5) {
       setStatus("ok", "Unchanged since signing", `Both signatures (Ed25519 and post-quantum ML-DSA-65) are valid for signer key ${kid}. Check that key ID with the operator.`);
     } else {
       setStatus("warn", "Couldn't fully check this record here", "Some checks can't run in this browser. Run pqdocket verify on this file instead.");

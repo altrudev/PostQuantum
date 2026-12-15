@@ -19,8 +19,8 @@ h3 { font-size: 1rem; margin: 0 0 .25rem; }
 .status.ok h1 { color: var(--ok); }
 .status.bad { border-color: var(--bad); background: var(--bad-bg); }
 .status.bad h1 { color: var(--bad); }
-.status.warn { border-color: var(--warn); background: var(--warn-bg); }
-.status.warn h1 { color: var(--warn); }
+.status.checking, .status.warn { border-color: var(--warn); background: var(--warn-bg); }
+.status.checking h1, .status.warn h1 { color: var(--warn); }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1rem 1.25rem; }
 .checks { list-style: none; margin: 0; padding: 0; }
 .checks li { display: grid; grid-template-columns: 4.5rem 1fr; gap: .25rem .75rem; padding: .5rem 0;

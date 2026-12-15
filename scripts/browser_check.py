@@ -62,7 +62,40 @@ def cases(keys: Path, other: Path) -> dict[str, tuple[dict[str, Any], str, bool]
     out["swapped ML-DSA key"] = (b, "bad", False)
     stranger = R.sign(R.make_bundle(SAMPLE), other)
     out["re-signed by another key"] = (stranger, "ok", True)  # valid; the pin catches it
+    # Review findings: page and CLI must agree on these too.
+    out["signed duplicate keys"] = (sign_raw(b'{"a":1,"a":2}', keys), "bad", False)
+    out["signed unsorted keys"] = (sign_raw(b'{"b":1,"a":2}', keys), "bad", False)
+    out["signed unsafe integer"] = (sign_raw(b'{"a":9007199254740993}', keys), "bad", False)
+    weak = copy.deepcopy(good)
+    weak["signer"]["ed25519"] = base64.b64encode(R.SPKI_PREFIX["ed25519"][0] + bytes([1]) + bytes(31)).decode()
+    weak["signatures"]["ed25519"] = base64.b64encode(bytes([1]) + bytes(63)).decode()
+    weak["signer"]["key_id"] = R.key_id(base64.b64decode(weak["signer"]["ed25519"]),
+                                        base64.b64decode(weak["signer"]["ml_dsa_65"]))
+    out["small-order Ed25519 key"] = (weak, "bad", False)
+    stamped = copy.deepcopy(good)
+    stamped["stamps"] = [{"time": "2024-01-01T00:00:00Z"}]
+    out["unchecked time stamp"] = (stamped, "bad", False)
+    typed = copy.deepcopy(good)
+    typed["version"] = True
+    out["version true"] = (typed, "bad", False)
     return out
+
+
+def sign_raw(data: bytes, keys: Path) -> dict[str, Any]:
+    """Sign arbitrary bundle bytes with a real key, bypassing canonical()."""
+    import hashlib
+    import subprocess
+    digest = hashlib.sha256(data).hexdigest()
+    msg = keys.parent / "msg"
+    msg.write_bytes(R.message(digest))
+    sigs = {}
+    for alg, name in R.KEY_FILES.items():
+        out = keys.parent / f"{alg}.sig"
+        subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", str(keys / name), "-rawin", "-in", str(msg),
+                        "-out", str(out)], check=True)
+        sigs[alg] = base64.b64encode(out.read_bytes()).decode()
+    return {"format": R.RECORD_FORMAT, "version": 1, "bundle": base64.b64encode(data).decode(),
+            "sha256": digest, "signer": R.load_public(keys), "signatures": sigs, "stamps": []}
 
 
 def main() -> int:
