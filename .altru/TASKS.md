@@ -23,9 +23,23 @@
 - [x] Evidence gathering + disproof checks - check: tests/test_check.py
 - [x] Claims file, plain-English claims, CLI - check: tests/test_check.py
 - [x] Independent review (11 findings, all fixed with tests)
-- [ ] Merge, tag v0.3.0
+- [x] Merge, tag v0.3.0
+
+## Coverage + local CI (0.4.0)
+- [x] Parse certificates, keys, SSH keys (stdlib) - check: tests/test_keymaterial.py
+- [x] Scan build/deploy files, key-generation rules, hide .env values - check: tests/test_keymaterial.py
+- [x] Replace GitHub Actions with scripts/check.sh and scripts/release.sh - check: scripts/check.sh
+- [x] SECURITY.md: private vulnerability reporting link
+- [ ] Publish v0.4.0 (scripts/release.sh --publish) - waiting for Val
+
+## R4 signed records  (specs/r4-signed-records.md)
+- [ ] Val picks signing approach (A/B/C)
+- [ ] Canonical bundle + hash, keygen, sign/verify via openssl
+- [ ] Self-verifying offline HTML record
+- [ ] FreeTSA + OpenTimestamps stamps (opt-in)
+- [ ] Cross-browser + tamper/backdate tests, independent review
 
 ## Backlog
+- Use structural key/cert findings in `pqdocket check`
 - Load rules from standards/registry.yaml
-- Count files with unlisted extensions in the report
 - Stable finding fingerprints across edits

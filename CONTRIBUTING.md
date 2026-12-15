@@ -12,6 +12,8 @@ mypy src
 
 Licensing: contributions are accepted under the license of the files they change (Apache-2.0 for code and schemas, CC BY 4.0 for docs and the standards registry). See LICENSING.md.
 
-Releases: bump `__version__` in `src/pqdocket/__init__.py`, merge, then push a tag `v<version>`. The release workflow refuses to publish if the tag and version differ, tests fail, or the tree is dirty, and it publishes `release-evidence.json` with a build provenance attestation.
+Before a pull request, run `scripts/check.sh` (lint, type check, tests on every installed Python from 3.11 to 3.14, build, self-scan against the schema). There is no hosted CI.
+
+Releases: bump `__version__` in `src/pqdocket/__init__.py`, merge to `main`, then run `scripts/release.sh` (dry run) and `scripts/release.sh --publish`. It refuses on a dirty tree, a branch other than `main`, failed checks or an existing tag, and publishes the packages with `release-evidence.json` and `SHA256SUMS`.
 
 PR checklist: tests; docs/limitations; standards source checked; no secrets; schema changes versioned; false-positive behavior considered.

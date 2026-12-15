@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import platform
 import subprocess
 import sys
@@ -32,7 +31,8 @@ STATEMENT = (
 LIMITATIONS = [
     "Lexical discovery only; findings do not establish runtime use.",
     "Test results cover the fixtures in the repository at this commit, not all real-world code.",
-    "Artifact integrity is proven by the build provenance attestation published with the release.",
+    ("Built on the maintainer's machine with scripts/release.sh, not in hosted CI. Artifact hashes are "
+     "listed here and in SHA256SUMS; releases are not yet signed (planned with signed records, R4)."),
 ]
 
 
@@ -80,8 +80,8 @@ def build_record(dist: Path, junit: Path) -> dict[str, Any]:
         "project": {"name": "pqdocket", "version": __version__,
                     "repository": "https://github.com/altrudev/PostQuantum"},
         "source": {
-            "commit": os.environ.get("GITHUB_SHA") or git("rev-parse", "HEAD"),
-            "ref": os.environ.get("GITHUB_REF") or git("rev-parse", "--abbrev-ref", "HEAD"),
+            "commit": git("rev-parse", "HEAD"),
+            "ref": git("rev-parse", "--abbrev-ref", "HEAD"),
             "uncommitted_changes": bool(git("status", "--porcelain", "--untracked-files=no")),
         },
         "built_at": datetime.now(UTC).isoformat(),

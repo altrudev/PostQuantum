@@ -52,21 +52,23 @@ pqdocket import cbomkit-output.json my-app.cdx.json --output inventory.json
 
 The inventory gives every cryptographic asset a quantum-relevance class, where it was found, and which file and tool it came from, and keeps the original component unchanged. Classification uses the CBOM's `algorithmFamily` first (CycloneDX 1.7), then names and parameters; certificates, keys and protocols take the most serious class among the algorithms they reference. Anything it can't classify is listed as `unknown`, never as safe.
 
-## Current capabilities (R0 to R2)
+## Current capabilities (R0 to R2, plus key and certificate parsing)
 - Recursive local source scan for initial cryptographic indicators.
 - Line-level evidence, rule IDs, confidence, and file SHA-256.
 - JSON report output and versioned schema.
 - Hybrid (X25519MLKEM768), pre-standard (Kyber, Dilithium), JWT (RS256, ES256) and finite-field DH indicators.
-- Oversized and unreadable files are counted as skipped, and files of types it doesn't read (e.g. Dockerfile, .pem) are counted as not scanned; nothing is dropped silently.
-- Strict, versioned report schema (1.1.0), validated in CI.
-- CI on Python 3.11 to 3.14 (lint, type check, tests, self-scan).
-- Every release ships its own evidence record (`release-evidence.json`) and a signed build provenance attestation.
+- Certificates, keys and SSH keys are parsed, not text-matched: PEM or DER certificates, certificate requests, public and private keys, and OpenSSH keys report their real algorithm (RSA, EC curve, Ed25519, ML-DSA, ML-KEM, SLH-DSA) and the certificate's signature algorithm. Key bytes never appear in a report.
+- Build and deploy files are scanned too (Dockerfile, Containerfile, Makefile, systemd units, `.env`), including key-generation commands (`openssl genrsa`, `dhparam`, `ssh-keygen -t rsa`). Values in `.env` files are hidden in the report.
+- Oversized and unreadable files are counted as skipped, and files of types it doesn't read are counted as not scanned; nothing is dropped silently.
+- Strict, versioned report schema (1.1.0), checked on every run of `scripts/check.sh`.
+- Local checks on Python 3.11 to 3.14 (`scripts/check.sh`: lint, type check, tests, self-scan).
+- Every release ships its own evidence record (`release-evidence.json`) and `SHA256SUMS`.
 - CycloneDX CBOM import (1.6, 1.7) into a normalized, versioned inventory (`schemas/inventory.schema.json`), and CBOM export (1.7) validated against the official CycloneDX schema.
 - Automatic claims check (`pqdocket check`): proposes claims, checks them with disproof attempts, explains every gap; claims file and plain-English claims.
 - Tests for representative detection and false-positive cases, plus real CBOMs from CBOMkit and the official CycloneDX examples.
 
 ## Not implemented
-Signed evidence records; endpoint (TLS/SSH) collectors; signed evidence records for user verdicts; semantic/data-flow analysis; lockfile/SBOM correlation; TLS/SSH/VPN/certificate inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
+Signed evidence records; endpoint (TLS/SSH) collectors; signed evidence records for user verdicts; semantic/data-flow analysis; lockfile/SBOM correlation; live TLS/SSH/VPN endpoint inspection; runtime-use verification; PQC correctness/interoperability tests; risk scoring; migration automation; dashboard; GitHub App.
 
 ## Layout
 - `docs/`: product, architecture, threat model, assurance, risk, roadmap, backlog.
@@ -74,8 +76,7 @@ Signed evidence records; endpoint (TLS/SSH) collectors; signed evidence records 
 - `schemas/`: machine-readable report schema.
 - `src/pqdocket/`: CLI and discovery engine.
 - `tests/`: unit tests and regression fixtures.
-- `scripts/`: release tooling (release evidence record).
-- `.github/workflows/`: CI and release.
+- `scripts/`: local checks (`check.sh`) and releases (`release.sh`).
 
 ## Standards references
 - NIST FIPS 203 / ML-KEM: https://csrc.nist.gov/pubs/fips/203/final

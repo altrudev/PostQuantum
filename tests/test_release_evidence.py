@@ -28,8 +28,8 @@ def _dist(tmp_path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def _clean_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
-    monkeypatch.setattr(release_evidence, "git", lambda *args: "")
+    # A committed, clean tree: HEAD is known and `git status` prints nothing.
+    monkeypatch.setattr(release_evidence, "git", lambda *args: "a" * 40 if args[0] == "rev-parse" else "")
 
 
 def test_record_describes_release(tmp_path: Path) -> None:

@@ -10,3 +10,7 @@
 - 2026-12-05: Hybrid rule gets its own relevance `hybrid_pqc` (was standardized_pqc_candidate).
 - 2026-12-05: Fixtures are real third-party CBOMs committed unmodified with licenses noted; running external scanners on the VPS is not done from chat.
 - 2026-12-05: R2 = automatic `pqdocket check` (Val: no typing needed; signing opt-in). Claims file JSON, auto-proposed claims, plain-English optional. Lexical evidence never verifies; CBOMs auto-discovered only in the top folder; docs/images don't block verified, unknown file types do.
+- 2026-12-15: R4 (signed records) before R3 (evidence graph) - Val's call.
+- 2026-12-15: No hosted CI. Local scripts/check.sh and scripts/release.sh replace the GitHub Actions workflows and Sigstore attestation - Val prefers local scripts; releases list SHA256SUMS and get signed once R4 exists.
+- 2026-12-15: Keep GitHub private vulnerability reporting on and name it in SECURITY.md - Val's call.
+- 2026-12-15: Certificates and keys are parsed (stdlib DER/PEM/OpenSSH), not text-matched; key bytes and .env values never appear in reports.
