@@ -26,6 +26,7 @@ from .record import (
     keygen,
     load_record,
     make_bundle,
+    merge_stamps,
     sign,
     verify,
     write_record,
@@ -79,7 +80,8 @@ def _print_verdicts(result: dict[str, Any], details: bool, signing: bool = False
 
 STAMP_HELP = ("also get outside time stamps (FreeTSA and Bitcoin via OpenTimestamps): only a hash is sent, "
               "but those services see your IP address")
-PRIVACY = "Time stamps: only a hash is sent; FreeTSA and the OpenTimestamps calendars see your IP address."
+PRIVACY = ("Time stamps: only a hash is sent; FreeTSA, the OpenTimestamps calendars and (to complete it) "
+           "Bitcoin explorers see your IP address and that the request comes from pqdocket.")
 
 
 def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, stamp: bool = False) -> None:
@@ -99,6 +101,9 @@ def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, st
 
 def _stamp_existing(path: Path) -> None:
     loaded = load_record(path)
+    sibling = path.with_suffix(".json" if path.suffix.lower() in (".html", ".htm") else ".html")
+    if sibling.exists():  # keep whatever stamps the other copy already has
+        merge_stamps(loaded.record, load_record(sibling).record)
     check = verify(loaded.record)
     if not check.ok:
         raise RecordError("this record does not verify, so it won't be stamped: " + "; ".join(check.problems))
@@ -115,7 +120,8 @@ def _verify(path: Path, key_id: str | None, online: bool = False) -> int:
     if key_id is not None and not key_id.strip():
         raise RecordError("--key-id is empty; give the full key ID the signer published")
     loaded = load_record(path)
-    if online:
+    if online and any(isinstance(st, dict) and st.get("type") == "opentimestamps"
+                      for st in loaded.record.get("stamps") or []):
         print("Checking the Bitcoin stamp online: block heights are sent to public explorers.")
     result = verify(loaded.record, key_id, online=online)
     for name, passed, detail in result.checks:
@@ -136,9 +142,11 @@ def _verify(path: Path, key_id: str | None, online: bool = False) -> int:
             if isinstance(v, dict):
                 print(f"  {LABELS.get(str(v.get('verdict')), v.get('verdict'))}: {v.get('statement')}")
     if result.ok and page_ok:
-        when = (f"existed by {min(t for _, t in result.existed_by):%Y-%m-%d %H:%M:%S} UTC "
-                f"({', '.join(n for n, _ in result.existed_by)})" if result.existed_by
-                else f"at {bundle.get('created_at', '?')} (signer's clock)")
+        parts = [f"existed by {t:%Y-%m-%d %H:%M:%S} UTC ({n})" for n, t in result.existed_by]
+        if result.bitcoin:
+            parts.append(f"in Bitcoin block {result.bitcoin.height}, mined around "
+                         f"{result.bitcoin.mined:%Y-%m-%d %H:%M} UTC")
+        when = "; ".join(parts) if parts else f"signed at {bundle.get('created_at', '?')} (signer's clock)"
         print(f"\nValid: unchanged since signing, signed by key {format_key_id(result.key_id)}, {when}.")
         if not result.key_pinned:
             print("Who signed it is not checked: pass --key-id with the ID the signer gave you.")

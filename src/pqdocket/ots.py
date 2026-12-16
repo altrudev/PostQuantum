@@ -271,9 +271,10 @@ def stamp(digest: bytes, calendars: tuple[str, ...] = DEFAULT_CALENDARS) -> Node
     return tree
 
 
-def upgrade(tree: Node) -> int:
-    """Ask each pending calendar for its Bitcoin part and merge it in. Returns how many arrived."""
-    got = 0
+def upgrade(tree: Node, header_for: Callable[[int], Header]) -> tuple[int, str]:
+    """Ask each pending calendar for its Bitcoin part; keep a part only if the block header
+    confirms it. Returns (parts kept, why nothing was kept)."""
+    got, why = 0, ""
     for att, msg in attestations(tree):
         if att.kind != "pending" or not allowed_calendar(att.uri):
             continue
@@ -290,6 +291,14 @@ def upgrade(tree: Node) -> int:
             continue  # a misbehaving calendar is not evidence of anything; skip it
         if not any(a.kind == "bitcoin" for a, _ in attestations(part)):
             continue
+        try:
+            confirm(part, header_for)
+        except ProofError as exc:
+            why = f"{att.uri} gave a proof that doesn't reach its block ({exc}); not kept"
+            continue
+        except (OTSError, NetError) as exc:
+            why = f"couldn't check the answer against Bitcoin now ({exc})"
+            continue
         target = _find(tree, msg)
         if target is None:
             continue
@@ -301,7 +310,7 @@ def upgrade(tree: Node) -> int:
         except OTSError:  # two answers within limits can exceed them together: undo
             _, restored = parse_file(before)
             tree.atts, tree.ops = restored.atts, restored.ops
-    return got
+    return got, why
 
 
 def _find(node: Node, msg: bytes) -> Node | None:
@@ -412,7 +421,9 @@ def confirm(node: Node, header_for: Callable[[int], Header]) -> Header:
             faults += 1
             continue
         if tried >= MAX_CONFIRM:
-            reasons.append(f"block {height} not checked (limit {MAX_CONFIRM})")
+            # A real proof names one or two blocks; more than MAX_CONFIRM is the proof's fault.
+            reasons.append(f"block {height} not checked: the proof names more than {MAX_CONFIRM} blocks")
+            faults += 1
             continue
         tried += 1
         try:

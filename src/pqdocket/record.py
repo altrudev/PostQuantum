@@ -75,10 +75,12 @@ def openssl() -> str:
     if not exe:
         raise RecordError("openssl not found; signing and verifying need OpenSSL 3.5 or later")
     try:
-        out = subprocess.run([exe, "list", "-signature-algorithms"], capture_output=True, text=True,
-                             timeout=30, check=True).stdout
-        version = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=30,
-                                 check=True).stdout.strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            env = tsa.clean_env(Path(tmp))
+            out = subprocess.run([exe, "list", "-signature-algorithms"], capture_output=True, text=True,
+                                 env=env, timeout=30, check=True).stdout
+            version = subprocess.run([exe, "version"], capture_output=True, text=True, env=env, timeout=30,
+                                     check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError) as exc:
         raise RecordError(f"could not run {exe}: {exc}") from exc
     if "ML-DSA-65" not in out:
@@ -88,7 +90,8 @@ def openssl() -> str:
 
 def _run(args: list[str], what: str) -> subprocess.CompletedProcess[bytes]:
     try:
-        return subprocess.run(args, capture_output=True, timeout=60, check=False)
+        with tempfile.TemporaryDirectory() as t:
+            return subprocess.run(args, capture_output=True, timeout=60, check=False, env=tsa.clean_env(Path(t)))
     except (OSError, subprocess.SubprocessError) as exc:
         raise RecordError(f"{what} failed: {exc}") from exc
 
@@ -282,6 +285,7 @@ class Verification:
     problems: list[str] = field(default_factory=list)
     notes: list[tuple[str, str]] = field(default_factory=list)  # informational: never makes it invalid
     existed_by: list[tuple[str, datetime]] = field(default_factory=list)
+    bitcoin: Bitcoin | None = None
     bundle: dict[str, Any] = field(default_factory=dict)
 
     def add(self, name: str, passed: bool, detail: str) -> None:
@@ -319,7 +323,7 @@ def _stamps_shape(stamps: Any) -> str | None:
     seen = set()
     for st in stamps:
         kind = st.get("type") if isinstance(st, dict) else None
-        if kind not in STAMP_FIELDS or kind in seen or set(st) != STAMP_FIELDS[kind]:
+        if not isinstance(kind, str) or kind not in STAMP_FIELDS or kind in seen or set(st) != STAMP_FIELDS[kind]:
             return "a time stamp has an unknown type, unknown fields, or is repeated"
         seen.add(kind)
         if not all(isinstance(v, str) for v in st.values()):
@@ -398,16 +402,23 @@ def verify(record: dict[str, Any], expected_key_id: str | None = None, online: b
     return out
 
 
+@dataclass(frozen=True)
+class Bitcoin:
+    height: int
+    mined: datetime  # the block's own time stamp: approximate (miners may set it off by an hour or two)
+
+
 def _verify_stamps(out: Verification, record: dict[str, Any], exe: str, online: bool,
                    header_for: Callable[[int], ots.Header] | None) -> None:
     digest = stamp_digest(record)
+    has_bitcoin = any(st["type"] == "opentimestamps" for st in record["stamps"])
     for st in record["stamps"]:
         if st["type"] == "rfc3161":
             try:
                 when = tsa.verify(exe, _b64(st["token"], "FreeTSA token"), digest)
                 out.existed_by.append(("FreeTSA", when))
-                out.add("FreeTSA time stamp", True, f"existed by {when:%Y-%m-%d %H:%M:%S} UTC "
-                        "(FreeTSA's signature is classical; the Bitcoin stamp outlasts it)")
+                out.add("FreeTSA time stamp", True, f"existed by {when:%Y-%m-%d %H:%M:%S} UTC (FreeTSA's signature "
+                        "is classical" + ("; the Bitcoin stamp does not depend on it)" if has_bitcoin else ")"))
             except (tsa.TSAError, RecordError) as exc:
                 out.add("FreeTSA time stamp", False, str(exc))
             continue
@@ -422,30 +433,52 @@ def _verify_stamps(out: Verification, record: dict[str, Any], exe: str, online: 
         found = ots.attestations(tree)
         heights = sorted({a.height for a, _ in found if a.kind == "bitcoin"})
         if not heights:
-            pending = sum(a.kind == "pending" for a, _ in found)
-            out.notes.append(("Bitcoin time stamp", (f"waiting: {pending} calendar(s) will put it in a Bitcoin block "
-                              "within hours; then run pqdocket stamp on this record")))
+            usable = sum(a.kind == "pending" and ots.allowed_calendar(a.uri) for a, _ in found)
+            out.notes.append(("Bitcoin time stamp",
+                              f"not in a Bitcoin block yet; {usable} known calendar(s) can complete it: run "
+                              "pqdocket stamp on this record later" if usable else
+                              "not in a Bitcoin block, and no known calendar can complete it"))
             continue
         if not online:
-            out.notes.append(("Bitcoin time stamp", (f"anchored in block {heights[0]} by its proof; not checked "
-                              "against Bitcoin here (run pqdocket verify --online)")))
+            out.notes.append(("Bitcoin time stamp", (f"the proof claims Bitcoin block {heights[0]}; not checked here "
+                              "(run pqdocket verify --online)")))
             continue
         try:
             header = ots.confirm(tree, header_for or ots.default_headers())
-            when = datetime.fromtimestamp(header.time, UTC)
-            out.existed_by.append(("Bitcoin", when))
-            out.add("Bitcoin time stamp", True, f"existed by {when:%Y-%m-%d %H:%M:%S} UTC (block {header.height}, "
-                    "header agreed by 2 of 3 explorers)")
+            out.bitcoin = Bitcoin(header.height, datetime.fromtimestamp(header.time, UTC))
+            out.add("Bitcoin time stamp", True, (f"in Bitcoin block {header.height}, mined around "
+                    f"{out.bitcoin.mined:%Y-%m-%d %H:%M} UTC (block times are approximate); the header came "
+                    "from at least 2 public explorers that agreed"))
         except ots.ProofError as exc:
             out.add("Bitcoin time stamp", False, str(exc))
         except (ots.OTSError, NetError) as exc:
             out.notes.append(("Bitcoin time stamp", f"couldn't check against Bitcoin now: {exc}"))
 
 
-def add_stamps(record: dict[str, Any], freetsa: bool = True, bitcoin: bool = True) -> list[str]:
+def merge_stamps(record: dict[str, Any], other: dict[str, Any]) -> None:
+    """Take stamps from another copy of the same signed record (e.g. the .json beside the .html)."""
+    if any(record[k] != other[k] for k in ("bundle", "sha256", "signer", "signatures")):
+        raise RecordError("the .html and .json copies hold different signed records; keep one and try again")
+    mine = {st["type"]: st for st in record["stamps"]}
+    for st in other["stamps"]:
+        if st["type"] not in mine:
+            mine[st["type"]] = st
+        elif st["type"] == "opentimestamps" and st["proof"] != mine[st["type"]]["proof"]:
+            d1, t1 = ots.parse_file(_b64(mine[st["type"]]["proof"], "proof"))
+            d2, t2 = ots.parse_file(_b64(st["proof"], "proof"))
+            if d1 == d2:
+                mine[st["type"]] = {"type": "opentimestamps", "proof": base64.b64encode(
+                    ots.to_file(ots.merge(t1, t2))).decode()}
+    record["stamps"] = [mine[k] for k in ("rfc3161", "opentimestamps") if k in mine]
+
+
+def add_stamps(record: dict[str, Any], freetsa: bool = True, bitcoin: bool = True,
+               header_for: Callable[[int], ots.Header] | None = None) -> list[str]:
     """Add missing stamps and complete a waiting Bitcoin stamp, in place. Returns what happened.
 
-    Stamps sit outside the signed bundle (they date it), so adding them needs no key."""
+    Stamps sit outside the signed bundle (they date it), so adding them needs no key. A calendar's
+    Bitcoin answer is kept only after the block header confirms it, so a misbehaving calendar can't
+    make a valid record invalid."""
     exe = openssl()
     digest = stamp_digest(record)
     stamps = {st["type"]: st for st in record["stamps"]}
@@ -470,12 +503,14 @@ def add_stamps(record: dict[str, Any], freetsa: bool = True, bitcoin: bool = Tru
         else:
             _, tree = ots.parse_file(_b64(stamps["opentimestamps"]["proof"], "OpenTimestamps proof"))
             if any(a.kind == "bitcoin" for a, _ in ots.attestations(tree)):
-                said.append("Bitcoin: already complete")
-            elif ots.upgrade(tree):
-                stamps["opentimestamps"]["proof"] = base64.b64encode(ots.to_file(tree)).decode()
-                said.append("Bitcoin: completed (now in a Bitcoin block)")
+                said.append("Bitcoin: already in a block")
             else:
-                said.append("Bitcoin: not in a block yet; try again later")
+                kept, why = ots.upgrade(tree, header_for or ots.default_headers())
+                if kept:
+                    stamps["opentimestamps"]["proof"] = base64.b64encode(ots.to_file(tree)).decode()
+                    said.append("Bitcoin: completed and checked against the block header")
+                else:
+                    said.append("Bitcoin: not completed yet" + (f" ({why})" if why else "; try again later"))
     record["stamps"] = [stamps[k] for k in ("rfc3161", "opentimestamps") if k in stamps]
     return said
 

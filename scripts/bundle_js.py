@@ -148,7 +148,9 @@ def bundles() -> dict[Path, str]:
             ["// PWX time-stamp checkers (Apache-2.0, Valentyn Rukhaylo), unchanged, from",
              f"// {pprov['source']} at {pprov['commit']}."],
             {"verifyToken": ("pwx-tsa.mjs", "verifyToken"), "parseFile": ("pwx-ots.mjs", "parseFile"),
-             "attestations": ("pwx-ots.mjs", "attestations")}),
+             "attestations": ("pwx-ots.mjs", "attestations"), "allowedCalendar": ("pwx-ots.mjs", "allowedCalendar"),
+             "readAll": ("pwx-asn1.mjs", "readAll"), "kids": ("pwx-asn1.mjs", "kids"),
+             "content": ("pwx-asn1.mjs", "content")}),
     }
 
 

@@ -6,3 +6,5 @@
 - Trivial Ed25519 'signature' verified -> OpenSSL and Chromium accept small-order public keys -> refuse the 8 small-order encodings and y >= p before verifying.
 - Python HTTPS hung for minutes on the VPS while curl took 0.5 s -> broken IPv6 route; urllib tries every AAAA address with the full timeout -> own connect: alternate IPv4/IPv6, 3 s per address, overall deadline.
 - Browser test crashed only in Firefox -> wait_for_function uses eval, blocked by the page CSP once a poll was needed -> wait on a CSS selector instead.
+- Page said 'both signatures valid' with Ed25519 unchecked -> status counted passes, and a new stamp check made the count -> require named checks, never counts.
+- openssl ts accepted BER, trailing bytes, CRLs, unsigned attrs that the page refused -> strict DER walk in Python before openssl; read genTime/accuracy from the signed TSTInfo, not openssl's text.

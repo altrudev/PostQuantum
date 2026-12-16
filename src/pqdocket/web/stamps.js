@@ -1060,5 +1060,5 @@ async function confirm(node, headerFor) {
 }
 return Object.freeze({ OTSError, ProofError, MAX_PROOF, HEADER_MAGIC, hex, unhex, parse, attestations, serialize, merge, mergeChecked, find, toFile, parseFile, DEFAULT_CALENDARS, allowedCalendar, submit, NotYet, upgrade, MIN_HEIGHT, checkHeader, esplora, quorum, defaultHeaders, confirm });
 })();
-return Object.freeze({ verifyToken: __m["pwx-tsa.mjs"].verifyToken, parseFile: __m["pwx-ots.mjs"].parseFile, attestations: __m["pwx-ots.mjs"].attestations });
+return Object.freeze({ verifyToken: __m["pwx-tsa.mjs"].verifyToken, parseFile: __m["pwx-ots.mjs"].parseFile, attestations: __m["pwx-ots.mjs"].attestations, allowedCalendar: __m["pwx-ots.mjs"].allowedCalendar, readAll: __m["pwx-asn1.mjs"].readAll, kids: __m["pwx-asn1.mjs"].kids, content: __m["pwx-asn1.mjs"].content });
 })();

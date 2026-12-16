@@ -23,10 +23,11 @@ R4 signing merged (PR #12, 0.5.0, unreleased). Time stamps (F2) built on branch 
 - pqdocket/ots.py: Python port of PWX lib/pwx-ots.mjs (parse/serialize/merge/upgrade/check_header/quorum/confirm); net.py: https only, no redirects, caps, short per-address connect (VPS IPv6 is broken: plain urllib hung for minutes).
 - Stamps cover SHA-256("pqdocket-stamp-v1\n" + bundle hash + sig hashes), sit outside the signed bundle; `pqdocket stamp` adds/completes them without a key. A failing stamp invalidates the record; pending/unchecked Bitcoin is a note.
 - Page: scripts/bundle_js.py (renamed from bundle_noble.py) also bundles vendor/pwx (asn1, tsa, ots; hashes in vendor/pwx/PROVENANCE.json) -> web/stamps.js; page verifies FreeTSA in-browser, shows the Bitcoin block claimed.
+- Independent review: 1 HIGH (page went green with Ed25519 unchecked because a FreeTSA pass was counted instead), 5 MEDIUM (openssl lenient vs page strict on tokens; no overall network deadline; TypeError on odd stamp types; calendar upgrades kept unchecked + >4-block proofs read as 'outage'; time wording overclaimed), LOWs (no time floor, misleading notes, sibling .json overwritten, openssl env, docs). All fixed with tests; page green now requires the six named checks.
 - Real end-to-end: record stamped 19:27 UTC, Bitcoin-complete in block 980319, verified online (2 explorers) and in all 3 browsers; both kept as fixtures.
 
 ## Next
-1. Independent review of the stamps PR (ask Val), then merge.
+1. Reviewer re-checks the stamp fixes; then Val merges PR #13.
 2. F2 stamps: FreeTSA + OpenTimestamps, opt-in --stamp, reuse PWX spike/lib/pwx-tsa.mjs / pwx-ots.mjs.
 3. Release 0.5.0 with scripts/release.sh --publish when Val says; then sign releases with the same scheme.
 

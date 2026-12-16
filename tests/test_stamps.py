@@ -124,8 +124,9 @@ def test_real_stamped_record_verifies_offline() -> None:
     result = R.verify(stamped())
     assert result.ok, result.problems
     assert [n for n, _ in result.existed_by] == ["FreeTSA"]
-    assert result.existed_by[0][1].isoformat() == "2026-12-15T19:27:36+00:00"
-    assert any("waiting" in note for _, note in result.notes)
+    # genTime 19:27:36.9xx plus FreeTSA's 500 ms accuracy, rounded up.
+    assert result.existed_by[0][1].isoformat() == "2026-12-15T19:27:38+00:00"
+    assert any("not in a Bitcoin block yet; 2 known calendar(s)" in note for _, note in result.notes)
 
 
 @pytestmark_openssl
@@ -191,9 +192,9 @@ def test_complete_bitcoin_stamp_offline_and_online() -> None:
     proof, header = _complete_proof(R.stamp_digest(rec))
     _stamp(rec, "opentimestamps")["proof"] = base64.b64encode(proof).decode()
     offline = R.verify(rec)
-    assert offline.ok and any("block 912095" in n for _, n in offline.notes)
+    assert offline.ok and any("claims Bitcoin block 912095" in n for _, n in offline.notes)
     online = R.verify(rec, online=True, header_for=lambda h: header)
-    assert online.ok and [n for n, _ in online.existed_by] == ["FreeTSA", "Bitcoin"]
+    assert online.ok and online.bitcoin and online.bitcoin.height == 912095
     wrong = ots.Header(912095, "00" * 32, b"\0" * 80, 1, b"\1" * 32)
     assert not R.verify(rec, online=True, header_for=lambda h: wrong).ok
 
@@ -239,10 +240,184 @@ def test_real_record_with_bitcoin_stamp() -> None:
     # fetched from mempool.space and mempool.emzy.de, which agreed).
     rec = json.loads((FIX / "records" / "stamped-bitcoin.json").read_text())
     offline = R.verify(rec)
-    assert offline.ok and any("block 980319" in n for _, n in offline.notes)
+    assert offline.ok and any("claims Bitcoin block 980319" in n for _, n in offline.notes)
     online = R.verify(rec, online=True, header_for=_real_header)
     assert online.ok, online.problems
-    assert [(n, t.isoformat()) for n, t in online.existed_by] == [
-        ("FreeTSA", "2026-12-15T19:27:36+00:00"), ("Bitcoin", "2026-12-15T20:03:13+00:00")]
+    assert [(n, t.isoformat()) for n, t in online.existed_by] == [("FreeTSA", "2026-12-15T19:27:38+00:00")]
+    assert online.bitcoin and (online.bitcoin.height, online.bitcoin.mined.isoformat()) == (
+        980319, "2026-12-15T20:03:13+00:00")
     # The pending copy of the same record and the completed one carry the same signed bundle.
     assert rec["bundle"] == stamped()["bundle"]
+
+
+
+# ---------------------------------------------------------------- review findings
+
+def _enc(tag: int, body: bytes) -> bytes:
+    n = len(body)
+    if n < 0x80:
+        return bytes([tag, n]) + body
+    size = (n.bit_length() + 7) // 8
+    return bytes([tag, 0x80 | size]) + n.to_bytes(size, "big") + body
+
+
+def _rebuild(token: bytes, change: str) -> bytes:
+    """Re-encode a real token with one change that keeps its signature valid."""
+    from pqdocket import tsa
+    _, s, e = tsa._tlv(token, 0, len(token))
+    ci = tsa._kids(token, s, e)
+    sd_wrap = tsa._kids(token, ci[1][1], ci[1][2])[0]
+    sd = tsa._kids(token, sd_wrap[1], sd_wrap[2])
+    raw = [token[_start(token, t):t[2]] for t in sd]
+    if change == "crl":
+        raw.insert(len(raw) - 1, b"\xa1\x00")
+    elif change == "unsigned":
+        signers = tsa._kids(token, sd[-1][1], sd[-1][2])
+        si = token[signers[0][1]:signers[0][2]] + _enc(0xA1, _enc(0x30, _enc(0x06, b"\x2a\x03") + _enc(0x31, b"\x05\x00")))
+        raw[-1] = _enc(0x31, _enc(0x30, si))
+    body = _enc(0x30, b"".join(raw))
+    out = _enc(0x30, token[ci[0][1] - 2:ci[0][2]] + _enc(0xA0, body))
+    return out
+
+
+def _start(data: bytes, t: tuple[int, int, int]) -> int:
+    """Offset of an element's tag byte, given its (tag, content start, content end)."""
+    length = t[2] - t[1]
+    head = 2 if length < 0x80 else 2 + (length.bit_length() + 7) // 8
+    return t[1] - head
+
+
+@pytestmark_openssl
+@pytest.mark.parametrize("change", ["trailing", "indefinite", "crl", "unsigned"])
+def test_lenient_token_encodings_refused_like_the_page(change: str) -> None:
+    # Review finding: openssl accepted these re-encodings, the page's checker refused them.
+    rec = stamped()
+    st = _stamp(rec, "rfc3161")
+    token = base64.b64decode(st["token"])
+    assert _rebuild(token, "none") == token  # the rebuild itself changes nothing
+    if change == "trailing":
+        bad = token + b"\x00\x00"
+    elif change == "indefinite":
+        from pqdocket import tsa
+        _, s, e = tsa._tlv(token, 0, len(token))
+        bad = b"\x30\x80" + token[s:e] + b"\x00\x00"
+    else:
+        bad = _rebuild(token, change)
+    st["token"] = base64.b64encode(bad).decode()
+    result = R.verify(rec)
+    assert not result.ok and any("FreeTSA" in p for p in result.problems)
+
+
+def test_token_time_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    from pqdocket import tsa
+    monkeypatch.setattr(tsa, "inspect", lambda token: datetime(2016, 12, 22, tzinfo=UTC))
+    with pytest.raises(tsa.TSAError, match="before 2025"):
+        tsa.verify("openssl", b"x", b"\0" * 32)
+
+
+@pytest.mark.parametrize("stamps", [[{"type": ["x"]}], [{"type": {"a": 1}}], [{"type": None}], [5], ["x"]])
+def test_odd_stamp_types_do_not_crash(stamps: Any) -> None:
+    assert R._stamps_shape(stamps) is not None
+
+
+def test_upgrade_keeps_only_confirmed_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review finding: a calendar's Bitcoin answer was kept without checking the block.
+    digest = hashlib.sha256(b"x").digest()
+    tree = ots.Node(digest)
+    uri = "https://alice.btc.calendar.opentimestamps.org"
+    tree.atts.append(ots.Attestation(ots.TAG_PENDING, bytes([len(uri)]) + uri.encode(), "pending", 0, uri))
+    bogus = ots.Node(digest)
+    child = ots.Node(hashlib.sha256(digest).digest())
+    child.atts.append(ots.Attestation(ots.TAG_BITCOIN, bytes([0xDF, 0xD5, 0x37]), "bitcoin", 912095))
+    bogus.ops.append((0x08, None, child))
+    monkeypatch.setattr(ots, "http", lambda *a, **k: (200, ots.serialize(bogus)))
+    real = _real_header(912095)  # its merkle root is not sha256(digest)
+    kept, why = ots.upgrade(tree, lambda h: real)
+    assert kept == 0 and "doesn't reach" in why
+    assert not any(a.kind == "bitcoin" for a, _ in ots.attestations(tree))
+    good = ots.Header(912095, "00" * 32, b"\0" * 80, 1, child.msg)
+    assert ots.upgrade(tree, lambda h: good)[0] == 1
+
+
+def test_too_many_blocks_is_the_proofs_fault() -> None:
+    digest = hashlib.sha256(b"y").digest()
+    tree = ots.Node(digest)
+    for h in range(900000, 900006):
+        tree.atts.append(ots.Attestation(ots.TAG_BITCOIN, b"", "bitcoin", h))
+    wrong = ots.Header(900000, "00" * 32, b"\0" * 80, 1, b"\1" * 32)
+    with pytest.raises(ots.ProofError, match="more than 4 blocks"):
+        ots.confirm(tree, lambda h: wrong)
+
+
+@pytestmark_openssl
+def test_stamp_merges_the_other_copy(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review finding: stamping x.html overwrote a more complete x.json.
+    from pqdocket.cli import main
+    pending, done = stamped(), json.loads((FIX / "records" / "stamped-bitcoin.json").read_text())
+    (tmp_path / "x.html").write_text(R.render_html(pending), encoding="utf-8")
+    (tmp_path / "x.json").write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(R.tsa, "stamp", lambda *a: pytest.fail("no network expected"))
+    monkeypatch.setattr(R.ots, "default_headers", lambda: _real_header)
+    assert main(["stamp", str(tmp_path / "x.html")]) == 0
+    saved = json.loads((tmp_path / "x.json").read_text())
+    assert saved["stamps"] == done["stamps"]
+    assert "already in a block" in capsys.readouterr().out
+
+
+@pytestmark_openssl
+def test_summary_names_each_source(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    from pqdocket.cli import main
+    path = tmp_path / "r.json"
+    path.write_text((FIX / "records" / "stamped-bitcoin.json").read_text(), encoding="utf-8")
+    monkeypatch.setattr(R.ots, "default_headers", lambda: _real_header)
+    assert main(["verify", str(path), "--online"]) == 0
+    out = capsys.readouterr().out
+    assert ("existed by 2026-12-15 19:27:38 UTC (FreeTSA); in Bitcoin block 980319, mined around "
+            "2026-12-15 20:03 UTC") in out
+
+
+def test_slow_server_hits_the_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review finding: one byte at a time kept a request going for minutes.
+    import socket
+    import ssl
+    import subprocess
+    import threading
+    import time
+
+    from pqdocket import net
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                    "-keyout", str(tmp_path / "k.pem"), "-out", str(tmp_path / "c.pem"), "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=DNS:localhost", "-days", "1"], check=True, capture_output=True)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(tmp_path / "c.pem"), str(tmp_path / "k.pem"))
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    port = server.getsockname()[1]
+
+    def serve() -> None:
+        conn, _ = server.accept()
+        with ctx.wrap_socket(conn, server_side=True) as c:
+            c.recv(4096)
+            c.send(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+            for _ in range(20):
+                try:
+                    c.send(b"x")
+                except OSError:
+                    return
+                time.sleep(0.5)
+
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "c.pem"))
+    import urllib.request
+    monkeypatch.setattr(net, "_OPENER", urllib.request.build_opener(
+        net._NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(tmp_path / "c.pem")))))
+    started = time.monotonic()
+    with pytest.raises(net.NetError, match="too slow"):
+        net.http("GET", f"https://localhost:{port}/x", timeout=2.0)
+    assert time.monotonic() - started < 5
+    server.close()

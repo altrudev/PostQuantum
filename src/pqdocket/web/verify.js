@@ -73,8 +73,10 @@
   const normId = (s) => s.replace(/[\s:-]/g, "").toLowerCase();
 
   const results = [];
+  const byName = new Map();
   const check = (name, state, detail) => {
     results.push(state);
+    byName.set(name, state);
     const li = el("li");
     li.append(el("span", "mark " + state, { pass: "Pass", fail: "Fail", skip: "Not run", info: "Note" }[state]));
     const body = el("div");
@@ -243,16 +245,38 @@
 
   const existedBy = [];
   const utc = (ms) => new Date(ms).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+  const MIN_TIME = Date.UTC(2025, 0, 1);  // no pqdocket record is older; an older time means a retired key
+  // The latest time a FreeTSA token vouches for: genTime (with its fraction) plus its accuracy,
+  // rounded up to the second. Read from the signed TSTInfo, the same way pqdocket does.
+  const tokenBound = (tstInfo) => {
+    const S = pqdocketStamps;
+    const f = S.kids(S.readAll(tstInfo));
+    const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d*[1-9]))?Z$/.exec(new TextDecoder().decode(S.content(f[4])));
+    if (!m) throw new Error("the token's time is not valid");
+    const whole = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    let slack = m[7] ? Number("0." + m[7]) : 0;
+    if (f.length > 5 && f[5].tag === 0x30) {
+      for (const a of S.kids(f[5])) {
+        const v = S.content(a).reduce((n, b) => n * 256 + b, 0);
+        slack += ({ 0x02: 1, 0x80: 0.001, 0x81: 0.000001 }[a.tag] || 0) * v;
+      }
+    }
+    return whole + Math.ceil(slack) * 1000;
+  };
   // The stamps cover the signed hash and both signatures (same text as pqdocket's stamp_digest).
   const checkStamps = async (record, sigs, digest) => {
     const text = `${digest}\n${hex(await sha256(sigs.ed25519))}\n${hex(await sha256(sigs.ml_dsa_65))}\n`;
     const stamped = await sha256(enc.encode("pqdocket-stamp-v1\n" + text));
+    const hasBitcoin = record.stamps.some((st) => st.type === "opentimestamps");
     for (const st of record.stamps) {
       if (st.type === "rfc3161") {
         try {
           const got = await pqdocketStamps.verifyToken(b64(st.token), stamped);
-          existedBy.push(got.time);
-          check("FreeTSA time stamp", "pass", `existed by ${utc(got.time)} (FreeTSA's signature is classical; the Bitcoin stamp outlasts it)`);
+          const bound = tokenBound(got.tstInfo);
+          if (bound < MIN_TIME) throw new Error("the token's time is before 2025, which no pqdocket record can be");
+          existedBy.push(bound);
+          check("FreeTSA time stamp", "pass", `existed by ${utc(bound)} (FreeTSA's signature is classical` +
+            (hasBitcoin ? "; the Bitcoin stamp does not depend on it)" : ")"));
         } catch (e) {
           check("FreeTSA time stamp", "fail", String(e.message || e).replace(/^tsa: /, ""));
         }
@@ -271,18 +295,23 @@
       }
       const atts = pqdocketStamps.attestations(parsed.node);
       const heights = atts.filter((a) => a.kind === "bitcoin").map((a) => a.height).sort((x, y) => x - y);
+      const usable = atts.filter((a) => a.kind === "pending" && pqdocketStamps.allowedCalendar(a.uri)).length;
       check("Bitcoin time stamp", "info", heights.length
-        ? `anchored in Bitcoin block ${heights[0]} by its proof; a page can't fetch Bitcoin, so check it with pqdocket verify --online`
-        : "waiting to be put in a Bitcoin block; the signer completes it later with pqdocket stamp");
+        ? `the proof claims Bitcoin block ${heights[0]}; a page can't fetch Bitcoin, so check it with pqdocket verify --online`
+        : usable ? "not in a Bitcoin block yet; the signer completes it later with pqdocket stamp"
+          : "not in a Bitcoin block, and no known calendar can complete it");
     }
   };
 
+  // Green only when each of these passed by name; time stamps never stand in for a signature.
+  const REQUIRED = ["Content hash", "Canonical form", "Contents", "Signer key ID", "Ed25519 signature",
+    "ML-DSA-65 signature"];
   const finish = (kid) => {
     if (results.includes("fail")) {
       const warn = el("p", "untrusted", "These verdicts failed the checks above. Don't rely on them.");
       $("verdicts").before(warn);
       setStatus("bad", "Don't trust this record", "It was changed after signing, or the signatures are not genuine. See the failed checks below.");
-    } else if (results.filter((r) => r === "pass").length >= 6) {
+    } else if (REQUIRED.every((name) => byName.get(name) === "pass")) {
       const when = existedBy.length ? ` FreeTSA vouches it existed by ${utc(Math.min(...existedBy))}.` : "";
       setStatus("ok", "Unchanged since signing", `Both signatures (Ed25519 and post-quantum ML-DSA-65) are valid for signer key ${kid}.${when} Check that key ID with the operator.`);
     } else {

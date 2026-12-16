@@ -3,19 +3,26 @@
 
 Only a SHA-256 hash is sent. Tokens are checked against FreeTSA's pinned root (and nothing else)
 at the token's own time, so a token stays good after the authority's certificate expires.
+
+openssl alone is more lenient than the checker in the record page, so before openssl sees a token
+pqdocket requires the same strict form the page does: DER with shortest lengths and no trailing
+bytes, no CRLs, exactly one signer and no unsigned attributes, SHA-256 imprint. The time is read
+from the signed TSTInfo itself (with its fraction and accuracy), never from openssl's text output.
+
 FreeTSA signs with classical cryptography: a quantum computer could one day forge its tokens, so
 OpenTimestamps (hash-only, Bitcoin) is stamped alongside.
 """
 from __future__ import annotations
 
-import calendar
+import base64
 import hashlib
+import math
 import os
 import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 
@@ -24,8 +31,12 @@ from .net import http
 FREETSA_URL = "https://freetsa.org/tsr"
 FREETSA_ROOT_SHA256 = "a6379e7cecc05faa3cbf076013d745e327bbbaa38c0b9af22469d4701d18aabc"
 MAX_TOKEN = 64 * 1024
-TIME_LINE = re.compile(r"^Time stamp: (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2})(?:\.\d+)? (\d{4}) GMT$", re.MULTILINE)
-MONTHS = {m: i for i, m in enumerate(calendar.month_abbr) if m}
+# No pqdocket record can be older than this; an older time would mean a retired or leaked key.
+MIN_TIME = datetime(2025, 1, 1, tzinfo=UTC)
+OID_SIGNED_DATA = "1.2.840.113549.1.7.2"
+OID_TST_INFO = "1.2.840.113549.1.9.16.1.4"
+OID_SHA256 = "2.16.840.1.101.3.4.2.1"
+GEN_TIME = re.compile(r"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d*[1-9]))?Z$")
 
 
 class TSAError(ValueError):
@@ -34,59 +45,174 @@ class TSAError(ValueError):
 
 @dataclass(frozen=True)
 class Stamped:
-    time: datetime
+    time: datetime  # the bound: genTime plus accuracy, rounded up to the second
     token: bytes
 
 
+# ---------------------------------------------------------------- strict DER
+
+def _tlv(data: bytes, i: int, end: int) -> tuple[int, int, int]:
+    """(tag, content start, content end); DER only: definite, shortest lengths, low tags."""
+    if i + 2 > end:
+        raise TSAError("malformed token")
+    tag, first = data[i], data[i + 1]
+    if tag & 0x1F == 0x1F:
+        raise TSAError("malformed token (high tag)")
+    i += 2
+    if first < 0x80:
+        length = first
+    else:
+        n = first & 0x7F
+        if n == 0 or n > 3 or i + n > end or data[i] == 0:
+            raise TSAError("malformed token (not DER)")
+        length = int.from_bytes(data[i:i + n], "big")
+        if length < 0x80 or (n > 1 and length < (1 << (8 * (n - 1)))):
+            raise TSAError("malformed token (not DER)")
+        i += n
+    if i + length > end:
+        raise TSAError("malformed token")
+    return tag, i, i + length
+
+
+def _kids(data: bytes, start: int, end: int) -> list[tuple[int, int, int]]:
+    out, i = [], start
+    while i < end:
+        t = _tlv(data, i, end)
+        out.append(t)
+        i = t[2]
+        if len(out) > 256:
+            raise TSAError("malformed token")
+    return out
+
+
+def _walk(data: bytes, start: int, end: int, depth: int = 0) -> None:
+    """Every constructed element must be exactly a sequence of DER elements."""
+    if depth > 32:
+        raise TSAError("malformed token")
+    for tag, s, e in _kids(data, start, end):
+        if tag & 0x20:
+            _walk(data, s, e, depth + 1)
+
+
+def _oid(data: bytes, s: int, e: int) -> str:
+    parts, value = [], 0
+    for b in data[s:e]:
+        value = (value << 7) | (b & 0x7F)
+        if not b & 0x80:
+            parts.append(value)
+            value = 0
+    if not parts:
+        raise TSAError("malformed token")
+    first = min(parts[0] // 40, 2)
+    return ".".join(str(p) for p in [first, parts[0] - 40 * first, *parts[1:]])
+
+
+def _int(data: bytes, s: int, e: int) -> int:
+    return int.from_bytes(data[s:e], "big", signed=True)
+
+
+def inspect(token: bytes) -> datetime:
+    """Check the token's form and return the latest time it vouches for (genTime + accuracy)."""
+    if len(token) > MAX_TOKEN:
+        raise TSAError("token too large")
+    tag, s, e = _tlv(token, 0, len(token))
+    if tag != 0x30 or e != len(token):
+        raise TSAError("malformed token (trailing bytes)")
+    _walk(token, s, e)
+    ci = _kids(token, s, e)
+    if len(ci) != 2 or ci[0][0] != 0x06 or _oid(token, ci[0][1], ci[0][2]) != OID_SIGNED_DATA or ci[1][0] != 0xA0:
+        raise TSAError("the token isn't signed data")
+    sd_wrap = _kids(token, ci[1][1], ci[1][2])
+    if len(sd_wrap) != 1 or sd_wrap[0][0] != 0x30:
+        raise TSAError("unreadable signed data")
+    sd = _kids(token, sd_wrap[0][1], sd_wrap[0][2])
+    tags = [t for t, _, _ in sd]
+    if tags[:3] != [0x02, 0x31, 0x30] or tags[-1] != 0x31 or any(t == 0xA1 for t in tags) or \
+            tags[3:-1] not in ([], [0xA0]):
+        raise TSAError("unexpected parts in the token (CRLs or unknown fields)")
+    signers = _kids(token, sd[-1][1], sd[-1][2])
+    if len(signers) != 1:
+        raise TSAError("the token must have exactly one signer")
+    if any(t == 0xA1 for t, _, _ in _kids(token, signers[0][1], signers[0][2])):
+        raise TSAError("unexpected unsigned attributes in the token")
+    eci = _kids(token, sd[2][1], sd[2][2])
+    if len(eci) != 2 or _oid(token, eci[0][1], eci[0][2]) != OID_TST_INFO or eci[1][0] != 0xA0:
+        raise TSAError("the token isn't a time stamp")
+    octet = _kids(token, eci[1][1], eci[1][2])
+    if len(octet) != 1 or octet[0][0] != 0x04:
+        raise TSAError("the token isn't a time stamp")
+    info = token[octet[0][1]:octet[0][2]]
+    t, s2, e2 = _tlv(info, 0, len(info))
+    if t != 0x30 or e2 != len(info):
+        raise TSAError("malformed time-stamp info")
+    _walk(info, s2, e2)
+    f = _kids(info, s2, e2)
+    if len(f) < 5 or [x[0] for x in f[:5]] != [0x02, 0x06, 0x30, 0x02, 0x18]:
+        raise TSAError("malformed time-stamp info")
+    imprint = _kids(info, f[2][1], f[2][2])
+    alg = _kids(info, imprint[0][1], imprint[0][2]) if imprint and imprint[0][0] == 0x30 else []
+    if not alg or alg[0][0] != 0x06 or _oid(info, alg[0][1], alg[0][2]) != OID_SHA256:
+        raise TSAError("the token's hash is not SHA-256")
+    m = GEN_TIME.match(info[f[4][1]:f[4][2]].decode("ascii", "replace"))
+    if not m:
+        raise TSAError("the token's time is not valid")
+    y, mo, d, hh, mi, ss, frac = m.groups()
+    try:
+        when = datetime(int(y), int(mo), int(d), int(hh), int(mi), int(ss), tzinfo=UTC)
+    except ValueError as exc:
+        raise TSAError("the token's time is not valid") from exc
+    slack = float(f"0.{frac}") if frac else 0.0
+    if len(f) > 5 and f[5][0] == 0x30:  # accuracy: seconds, [0] millis, [1] micros
+        for at, a_s, a_e in _kids(info, f[5][1], f[5][2]):
+            value = _int(info, a_s, a_e)
+            if value < 0:
+                raise TSAError("the token's accuracy is not valid")
+            slack += {0x02: 1.0, 0x80: 0.001, 0x81: 0.000001}.get(at, 0.0) * value
+    return when + timedelta(seconds=math.ceil(slack))
+
+
+# ---------------------------------------------------------------- openssl
+
 def root_pem() -> str:
     pem = (resources.files("pqdocket") / "data" / "freetsa-root.pem").read_text("ascii")
-    import base64
     der = base64.b64decode("".join(pem.strip().splitlines()[1:-1]))
     if hashlib.sha256(der).hexdigest() != FREETSA_ROOT_SHA256:
         raise TSAError("the bundled FreeTSA root is not the pinned one")
     return pem
 
 
-def _env(tmp: Path) -> dict[str, str]:
-    """openssl may use only the pinned root: point its default trust store at nothing."""
-    return {**os.environ, "SSL_CERT_DIR": str(tmp), "SSL_CERT_FILE": str(tmp / "none")}
+def clean_env(tmp: Path) -> dict[str, str]:
+    """No user openssl config, modules or engines, and a default trust store of nothing."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES", "SSL_CERT_DIR", "SSL_CERT_FILE")}
+    return {**env, "OPENSSL_CONF": os.devnull, "SSL_CERT_DIR": str(tmp), "SSL_CERT_FILE": str(tmp / "none")}
 
 
 def _run(exe: str, args: list[str], tmp: Path) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run([exe, *args], capture_output=True, text=True, timeout=60, check=False, env=_env(tmp))
+        return subprocess.run([exe, *args], capture_output=True, text=True, timeout=60, check=False,
+                              env=clean_env(tmp))
     except (OSError, subprocess.SubprocessError) as exc:
         raise TSAError(f"openssl ts failed: {exc}") from exc
 
 
-def token_time(exe: str, token: bytes) -> datetime:
-    with tempfile.TemporaryDirectory() as t:
-        tmp = Path(t)
-        (tmp / "token.der").write_bytes(token)
-        done = _run(exe, ["ts", "-reply", "-token_in", "-in", str(tmp / "token.der"), "-text"], tmp)
-    m = TIME_LINE.search(done.stdout) if done.returncode == 0 else None
-    if not m:
-        raise TSAError("the token's time can't be read")
-    mon, day, hh, mm, ss, year = m.groups()
-    if mon not in MONTHS:
-        raise TSAError("the token's time can't be read")
-    return datetime(int(year), MONTHS[mon], int(day), int(hh), int(mm), int(ss), tzinfo=UTC)
-
-
 def verify(exe: str, token: bytes, digest: bytes) -> datetime:
-    """The time FreeTSA vouches `digest` existed at. Raises TSAError if the token isn't good."""
-    if len(token) > MAX_TOKEN or len(digest) != 32:
-        raise TSAError("token too large or wrong hash size")
-    when = token_time(exe, token)
+    """The latest time FreeTSA vouches `digest` existed by. Raises TSAError if the token isn't good."""
+    if len(digest) != 32:
+        raise TSAError("wrong hash size")
+    bound = inspect(token)
+    if bound < MIN_TIME:
+        raise TSAError(f"the token's time ({bound:%Y-%m-%d}) is before 2025, which no pqdocket record can be")
+    gen = bound.timestamp()  # checking the chain at (or just after) genTime: within the cert's life
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         (tmp / "token.der").write_bytes(token)
         (tmp / "root.pem").write_text(root_pem(), encoding="ascii")
         done = _run(exe, ["ts", "-verify", "-digest", digest.hex(), "-token_in", "-in", str(tmp / "token.der"),
-                          "-CAfile", str(tmp / "root.pem"), "-attime", str(int(when.timestamp()))], tmp)
+                          "-CAfile", str(tmp / "root.pem"), "-attime", str(int(gen))], tmp)
     if done.returncode != 0 or "Verification: OK" not in done.stdout:
         raise TSAError("the FreeTSA token does not verify for this record")
-    return when
+    return bound
 
 
 def stamp(exe: str, digest: bytes) -> Stamped:

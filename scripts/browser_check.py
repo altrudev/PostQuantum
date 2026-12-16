@@ -92,6 +92,9 @@ def cases(keys: Path, other: Path) -> dict[str, tuple[dict[str, Any], str, bool]
     tok[-300] ^= 1
     flipped["stamps"][0]["token"] = base64.b64encode(bytes(tok)).decode()
     out["changed FreeTSA token"] = (flipped, "bad", False)
+    trailing = copy.deepcopy(done)
+    trailing["stamps"][0]["token"] = base64.b64encode(base64.b64decode(done["stamps"][0]["token"]) + b"\0\0").decode()
+    out["FreeTSA token, trailing bytes"] = (trailing, "bad", False)
     elsewhere = copy.deepcopy(done)
     elsewhere["stamps"][1]["proof"] = base64.b64encode((fix / "ots" / "merkle2.txt.ots").read_bytes()).decode()
     out["Bitcoin proof of something else"] = (elsewhere, "bad", False)
@@ -167,6 +170,24 @@ def main() -> int:
                           + (f" errors={errors}" if errors else "") + (f" dialogs={dialogs}" if dialogs else ""))
                     failures += not ok
                     page.close()
+                # Review finding: a passing time stamp must never stand in for an Ed25519 check the
+                # browser couldn't run. Same records, with Ed25519 removed from Web Crypto.
+                ctx2 = browser.new_context(offline=True)
+                ctx2.add_init_script("""(() => { const s = crypto.subtle, imp = s.importKey.bind(s);
+                  s.importKey = (f, k, alg, ...r) => (alg && (alg.name || alg) === "Ed25519")
+                    ? Promise.reject(new DOMException("unsupported", "NotSupportedError")) : imp(f, k, alg, ...r); })();""")
+                for name in ("good", "stamped, Bitcoin pending", "stamped, Bitcoin block"):
+                    path, _ = pages[name]
+                    page = ctx2.new_page()
+                    page.goto(path.as_uri())
+                    page.wait_for_selector("#status:not(.checking)", state="attached", timeout=20000)
+                    status = page.eval_on_selector("#status", "e => e.className.replace('status ', '')")
+                    text = page.eval_on_selector("#checks", "e => e.innerText")
+                    ok = status == "warn" and ("19:27:38" in text or name == "good")
+                    print(f"{'ok  ' if ok else 'FAIL'} {engine.name:8} {'no Ed25519: ' + name:32} page={status}")
+                    failures += not ok
+                    page.close()
+                ctx2.close()
                 browser.close()
     print("browser check:", "all passed" if not failures else f"{failures} failed")
     return 1 if failures else 0
