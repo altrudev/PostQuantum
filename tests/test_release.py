@@ -46,7 +46,7 @@ def _release(tmp_path: Path, keys: Path) -> tuple[Path, str]:
     (out / f"pqdocket-{__version__}-py3-none-any.whl").write_bytes(b"wheel bytes")
     (out / f"pqdocket-{__version__}.tar.gz").write_bytes(b"sdist bytes")
     (out / "release-evidence.json").write_text('{"x": 1}\n')
-    (out / "SHA256SUMS").write_text("sums\n")
+    subprocess.run("sha256sum ./*.whl ./*.tar.gz release-evidence.json > SHA256SUMS", shell=True, cwd=out, check=True)
     kid = R.load_public(keys)["key_id"]
     done = subprocess.run([sys.executable, str(ROOT / "scripts" / "sign_release.py"), "--dir", str(out),
                            "--keys", str(keys), "--no-stamp", "--expect-key-id", kid],
@@ -114,13 +114,25 @@ def test_version_and_retirement_checks(tmp_path: Path, keys: Path) -> None:
 
 
 def test_sign_release_refuses_another_key(tmp_path: Path, keys: Path) -> None:
-    out, _ = _release(tmp_path, keys)
+    out, kid = _release(tmp_path, keys)
     (out / SIGNATURE_FILE).unlink()
-    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "sign_release.py"), "--dir", str(out),
-                           "--keys", str(keys), "--no-stamp", "--expect-key-id", "0" * 64],
-                          capture_output=True, text=True, check=False)
+
+    def run(key_id: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / "sign_release.py"), "--dir", str(out),
+                               "--keys", str(keys), "--no-stamp", "--expect-key-id", key_id],
+                              capture_output=True, text=True, check=False)
+
+    done = run("0" * 64)
     assert done.returncode == 1 and "not the one in RELEASE-KEY-ID" in done.stderr
     assert not (out / SIGNATURE_FILE).exists()
+    # Re-check finding: a file planted after SHA256SUMS was written got signed too.
+    (out / "pqdocket-0.7.0-py2.py3-none-any.whl").write_bytes(b"EVIL")
+    done = run(kid)
+    assert done.returncode == 1 and "exactly the files in SHA256SUMS" in done.stderr
+    (out / "pqdocket-0.7.0-py2.py3-none-any.whl").unlink()
+    next(out.glob("*.tar.gz")).write_bytes(b"changed after SHA256SUMS")
+    done = run(kid)
+    assert done.returncode == 1 and not (out / SIGNATURE_FILE).exists()
 
 
 def test_passphrase_protected_key(tmp_path: Path) -> None:
@@ -208,3 +220,58 @@ def test_extra_bundle_fields_refused(keys: Path) -> None:
     bundle["note"] = "x"
     with pytest.raises(R.RecordError):
         R.sign(bundle, keys)
+
+
+def test_folder_under_a_signed_name_fails(tmp_path: Path, keys: Path) -> None:
+    out, kid = _release(tmp_path, keys)
+    sdist = next(out.glob("*.tar.gz"))
+    sdist.unlink()
+    sdist.mkdir()
+    (sdist / "setup.py").write_text("evil")
+    check = _ok(out, kid)
+    assert not check.ok and (sdist.name, "symlink") in check.files
+
+
+def test_signature_elsewhere_leaves_no_room_for_a_stray_one(tmp_path: Path, keys: Path) -> None:
+    out, kid = _release(tmp_path, keys)
+    moved = tmp_path / "sig.json"
+    (out / SIGNATURE_FILE).rename(moved)
+    assert _ok(out, kid, signature=moved).ok
+    (out / SIGNATURE_FILE).write_text('{"evil": 1}')
+    assert not _ok(out, kid, signature=moved).ok
+
+
+def test_signed_before_keeps_the_timezone(tmp_path: Path, keys: Path, monkeypatch: pytest.MonkeyPatch,
+                                          capsys: pytest.CaptureFixture[str]) -> None:
+    from datetime import UTC, datetime
+
+    out, kid = _release(tmp_path, keys)
+    real = R.verify
+
+    def stamped(*a: Any, **k: Any) -> Any:
+        v = real(*a, **k)
+        v.existed_by.append(("FreeTSA", datetime(2027, 3, 1, 10, 0, tzinfo=UTC)))
+        return v
+
+    monkeypatch.setattr("pqdocket.release.verify", stamped)
+    assert main(["verify-release", str(out), "--key-id", kid, "--signed-before", "2027-03-01T12:00+05:00"]) == 1
+    assert main(["verify-release", str(out), "--key-id", kid, "--signed-before", "2027-03-01T12:00"]) == 0
+
+
+def test_encrypted_key_uses_scrypt_and_needs_the_passphrase(tmp_path: Path) -> None:
+    folder = tmp_path / "pk"
+    R.keygen(folder, "a long test passphrase")
+    for name in R.KEY_FILES.values():
+        out = subprocess.run(["openssl", "asn1parse", "-in", str(folder / name)], capture_output=True, text=True,
+                             check=True).stdout
+        assert ":scrypt" in out
+    bundle = R.make_release_bundle("pqdocket", "1.0.0", "a" * 40, [ROOT / "LICENSE"])
+    for wrong in (None, ""):
+        with pytest.raises(R.RecordError):
+            R.sign(bundle, folder, wrong)
+
+
+def test_release_script_keeps_work_files_out_of_the_release() -> None:
+    # Re-check finding: junit.xml in release-out made every signed release fail its own check.
+    script = (ROOT / "scripts" / "release.sh").read_text()
+    assert '--junitxml="$work/junit.xml"' in script and '"$out/junit.xml"' not in script

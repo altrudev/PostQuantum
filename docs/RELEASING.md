@@ -32,8 +32,10 @@ unplugged the rest of the time.
    scripts/release.sh                                   # dry run: checks, build, evidence
    PQDOCKET_RELEASE_KEYS=/media/$USER/<label>/pqdocket-release scripts/release.sh --publish
    ```
+   (With `PQDOCKET_RELEASE_KEYS` set, the dry run also asks for the stick and passphrase and signs
+   without contacting the time-stamp services, so the whole flow is tried before you publish.)
    It runs every check and builds everything first, prints the hashes, then asks you to stop agent
-   sessions and plug in the stick. It re-checks the built files, makes sure the key is the one in
+   sessions and plug in the stick. It re-checks that exactly the built files are there and unchanged, makes sure the key is the one in
    `RELEASE-KEY-ID`, asks for the passphrase, signs (Ed25519 + ML-DSA-65), gets the FreeTSA stamp,
    sends the hash to OpenTimestamps, and asks you to unplug the stick before it publishes.
 3. Check what was published from a fresh download:

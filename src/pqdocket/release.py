@@ -73,13 +73,15 @@ def verify_release(folder: Path, expected_key_id: str | None, online: bool = Fal
         path = folder / name
         if path.is_symlink():
             check.files.append((name, "symlink"))
-        elif not path.is_file():
+        elif path.exists() and not path.is_file():
+            check.files.append((name, "symlink"))  # a folder or device under a signed name: not the file
+        elif not path.exists():
             check.files.append((name, "missing"))
         elif path.stat().st_size != art["bytes"] or _sha256(path) != art["sha256"]:
             check.files.append((name, "changed"))
         else:
             check.files.append((name, "ok"))
-    allowed = set(listed) | {sig.name if sig.parent.resolve() == folder.resolve() else SIGNATURE_FILE}
+    allowed = set(listed) | ({sig.name} if sig.parent.resolve() == folder.resolve() else set())
     for entry in sorted(folder.iterdir(), key=lambda p: p.name):
         if entry.name not in allowed:
             check.files.append((entry.name, "not covered"))

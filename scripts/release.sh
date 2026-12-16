@@ -40,30 +40,38 @@ if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git ls-remote --exit
   echo "Tag $tag already exists: bump __version__ in src/pqdocket/__init__.py first."; exit 1
 fi
 
-out=release-out && rm -rf "$out" && mkdir -p "$out"
-"$(dirname "$py")/pytest" --junitxml="$out/junit.xml" | tail -n 1
+out=release-out work=release-work
+rm -rf "$out" "$work" && mkdir -p "$out" "$work"
+"$(dirname "$py")/pytest" --junitxml="$work/junit.xml" | tail -n 1
 rm -rf dist && $py -m build -q >/dev/null
-$py scripts/release_evidence.py --dist dist --junit "$out/junit.xml" --out "$out/release-evidence.json"
+$py scripts/release_evidence.py --dist dist --junit "$work/junit.xml" --out "$out/release-evidence.json"
 cp dist/* "$out/"
 (cd "$out" && sha256sum ./*.whl ./*.tar.gz release-evidence.json > SHA256SUMS)
+built_sums=$(cat "$out/SHA256SUMS")   # kept here, not trusted from the folder later
+echo "== Release $tag built in $out/ (only these files will be signed and published):"
+echo "$built_sums"
 assets=("$out"/*.whl "$out"/*.tar.gz "$out/release-evidence.json" "$out/SHA256SUMS")
 if [ -n "${PQDOCKET_RELEASE_KEYS:-}" ]; then
   # Everything is built and checked before the key is needed: plug the stick in only now.
   echo
   echo "Ready to sign. Stop any AI agent sessions on this machine, then plug in and unlock the release key stick."
   read -r -p "Press Enter when $PQDOCKET_RELEASE_KEYS is there... " _
-  (cd "$out" && sha256sum --quiet -c SHA256SUMS) || { echo "Files changed since they were built; not signing."; exit 1; }
+  [ "$(cat "$out/SHA256SUMS")" = "$built_sums" ] && (cd "$out" && sha256sum --quiet -c SHA256SUMS) \
+    || { echo "Files changed since they were built; not signing."; exit 1; }
   stamp="" verify_opts=""
   if ! $publish; then stamp="--no-stamp"; verify_opts="--allow-unstamped"; fi  # a dry run contacts no stamp service
+  # sign_release signs exactly the files named in SHA256SUMS (and SHA256SUMS), and refuses any other file.
   $py scripts/sign_release.py --dir "$out" --keys "$PQDOCKET_RELEASE_KEYS" --expect-key-id "$keyid" $stamp
   echo "Signed. Unmount and unplug the key stick now."
   read -r -p "Press Enter when it is unplugged... " _
-  "$(dirname "$py")/pqdocket" verify-release "$out" --key-id "$keyid" --version "$version" $verify_opts >/dev/null \
-    || { echo "The new release signature does not verify against RELEASE-KEY-ID."; exit 1; }
+  if ! check_out=$("$(dirname "$py")/pqdocket" verify-release "$out" --key-id "$keyid" --version "$version" $verify_opts); then
+    echo "$check_out"
+    echo "The new release signature does not verify (see above); nothing published."
+    exit 1
+  fi
   assets+=("$out/release-signature.json")
 fi
 echo "== Release $tag ready in $out/"
-cat "$out/SHA256SUMS"
 
 if ! $publish; then echo "Dry run: nothing published. Re-run with --publish to tag and release."; exit 0; fi
 git tag -a "$tag" -m "pqdocket $tag"

@@ -30,8 +30,6 @@ from pqdocket.record import (
 )
 from pqdocket.release import SIGNATURE_FILE
 
-SIGNED = ("*.whl", "*.tar.gz", "release-evidence.json", "SHA256SUMS")
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -40,11 +38,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-stamp", action="store_true")
     parser.add_argument("--expect-key-id", required=True, help="RELEASE-KEY-ID: refuse any other key")
     args = parser.parse_args(argv)
-    files = sorted({f for pattern in SIGNED for f in args.dir.glob(pattern) if f.is_file()})
-    names = [f.name for f in files]
-    if not any(n.endswith(".whl") for n in names) or not any(n.endswith(".tar.gz") for n in names) \
-            or "release-evidence.json" not in names or "SHA256SUMS" not in names:
+    sums = args.dir / "SHA256SUMS"
+    try:
+        listed = [line.split(maxsplit=1)[1].strip().removeprefix("./") for line in sums.read_text().splitlines()
+                  if line.strip()]
+    except (OSError, IndexError):
+        print("sign_release: SHA256SUMS is missing or malformed in --dir", file=sys.stderr)
+        return 1
+    names = [*listed, "SHA256SUMS"]
+    # Exactly the files SHA256SUMS names, and nothing else may be in the folder.
+    present = sorted(p.name for p in args.dir.iterdir())
+    if sorted(names) != present or len(set(names)) != len(names):
+        print(f"sign_release: --dir must hold exactly the files in SHA256SUMS plus SHA256SUMS (found {present})",
+              file=sys.stderr)
+        return 1
+    files = [args.dir / n for n in names]
+    if any(not f.is_file() or f.is_symlink() for f in files) or \
+            not any(n.endswith(".whl") for n in names) or not any(n.endswith(".tar.gz") for n in names) \
+            or "release-evidence.json" not in names:
         print("sign_release: the wheel, sdist, release-evidence.json and SHA256SUMS must be in --dir", file=sys.stderr)
+        return 1
+    done = subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=args.dir, check=False)
+    if done.returncode != 0:
+        print("sign_release: files differ from SHA256SUMS; nothing signed", file=sys.stderr)
         return 1
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
                             check=True).stdout.strip()

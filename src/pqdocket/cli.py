@@ -166,7 +166,8 @@ def _verify_release(folder: Path, key_id: str | None, online: bool, signature: s
     if signed_before:
         from datetime import UTC, datetime
         try:
-            before = datetime.fromisoformat(signed_before).replace(tzinfo=UTC)
+            before = datetime.fromisoformat(signed_before)
+            before = before if before.tzinfo else before.replace(tzinfo=UTC)  # keep a given offset
         except ValueError as exc:
             raise RecordError("--signed-before takes a date like 2027-03-01 or 2027-03-01T12:00") from exc
     if online:
@@ -179,7 +180,7 @@ def _verify_release(folder: Path, key_id: str | None, online: bool, signature: s
         print(f"[--] {name}: {detail}")
     marks = {"ok": "[ok]", "missing": "[--]", "changed": "[x] ", "symlink": "[x] ", "not covered": "[x] "}
     words = {"ok": "matches the signature", "missing": "not in this folder (not checked)",
-             "changed": "DIFFERENT from what was signed", "symlink": "is a link, not a file: not checked",
+             "changed": "DIFFERENT from what was signed", "symlink": "is not a plain file (link or folder)",
              "not covered": "NOT covered by the signature: delete it or don't trust it"}
     for name, state in check.files:
         print(f"{marks[state]} {name}: {words[state]}")
@@ -192,8 +193,9 @@ def _verify_release(folder: Path, key_id: str | None, online: bool, signature: s
         when = "; ".join(f"existed by {t:%Y-%m-%d %H:%M:%S} UTC ({n})" for n, t in check.record.existed_by)
         if check.record.bitcoin:
             when = "; ".join(filter(None, [when, f"in Bitcoin block {check.record.bitcoin.height}"]))
+        when = when or "NO TIME STAMP (only allowed for a dry run)"
         print(f"Valid for {good} of {len(check.record.bundle['release']['artifacts'])} signed files, signed by the "
-              f"release key, {when}.")
+              f"key ID you gave, {when}.")
         print("Check this is the version you meant: an older genuine release also checks as valid. The newest is "
               "listed at https://github.com/altrudev/PostQuantum/releases (or pass --version).")
         return 0

@@ -88,12 +88,30 @@ def openssl() -> str:
     return exe
 
 
+def _run_with_pass_fd(args: list[str], data: bytes, passphrase: str) -> subprocess.CompletedProcess[bytes]:
+    """openssl with `data` on stdin and the passphrase on a separate pipe (-passout fd:N)."""
+    read_fd, write_fd = os.pipe()
+    try:
+        os.write(write_fd, passphrase.encode() + b"\n")
+        os.close(write_fd)
+        write_fd = -1
+        with tempfile.TemporaryDirectory() as t:
+            return subprocess.run([*args, "-passout", f"fd:{read_fd}"], input=data, capture_output=True,
+                                  timeout=60, check=False, pass_fds=(read_fd,), env=tsa.clean_env(Path(t)))
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RecordError(f"key encryption failed: {exc}") from exc
+    finally:
+        os.close(read_fd)
+        if write_fd >= 0:
+            os.close(write_fd)
+
+
 def _run(args: list[str], what: str, passphrase: str | None = None) -> subprocess.CompletedProcess[bytes]:
     """Run openssl. A passphrase goes to it on stdin, never on the command line or in the environment."""
     try:
         with tempfile.TemporaryDirectory() as t:
             return subprocess.run(args, capture_output=True, timeout=60, check=False, env=tsa.clean_env(Path(t)),
-                                  input=(passphrase + "\n").encode() if passphrase else None)
+                                  input=(passphrase + "\n").encode() if passphrase is not None else None)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RecordError(f"{what} failed: {exc}") from exc
 
@@ -176,15 +194,21 @@ def keygen(keys_dir: Path, passphrase: str | None = None) -> dict[str, Any]:
         spki = {}
         for alg, name in KEY_FILES.items():
             path = work / name
-            args = [exe, "genpkey", "-algorithm", OPENSSL_ALG[alg], "-out", str(path)]
-            if passphrase:
-                args += ["-aes-256-cbc", "-pass", "stdin"]
-            done = _run(args, "key generation", passphrase)
+            if passphrase is None:
+                done = _run([exe, "genpkey", "-algorithm", OPENSSL_ALG[alg], "-out", str(path)], "key generation")
+            else:
+                # The plain key stays in memory; it is written only encrypted, with scrypt (much
+                # slower to guess offline than openssl's default 2048-round PBKDF2).
+                plain = _run([exe, "genpkey", "-algorithm", OPENSSL_ALG[alg]], "key generation")
+                if plain.returncode != 0:
+                    raise RecordError(f"openssl could not make an {OPENSSL_ALG[alg]} key")
+                done = _run_with_pass_fd([exe, "pkcs8", "-topk8", "-v2", "aes-256-cbc", "-scrypt",
+                                          "-out", str(path)], plain.stdout, passphrase)
             if done.returncode != 0 or not path.is_file():
                 raise RecordError(f"openssl could not make an {OPENSSL_ALG[alg]} key")
             os.chmod(path, 0o600)
             pub = _run([exe, "pkey", "-in", str(path), "-pubout", "-outform", "DER"]
-                       + (["-passin", "stdin"] if passphrase else []), "public key export", passphrase)
+                       + (["-passin", "stdin"] if passphrase is not None else []), "public key export", passphrase)
             if pub.returncode != 0:
                 raise RecordError(f"openssl could not export the {OPENSSL_ALG[alg]} public key")
             spki[alg] = _check_spki(alg, pub.stdout)
@@ -265,15 +289,23 @@ def make_release_bundle(name: str, version: str, commit: str, files: list[Path])
 
 
 def keys_encrypted(keys_dir: Path) -> bool:
-    try:
-        return "ENCRYPTED PRIVATE KEY" in (keys_dir / KEY_FILES["ed25519"]).read_text("ascii", "replace")
-    except OSError:
-        return False
+    """True if either private key file is passphrase-protected."""
+    for name in KEY_FILES.values():
+        try:
+            if "ENCRYPTED PRIVATE KEY" in (keys_dir / name).read_text("ascii", "replace"):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def sign(bundle: dict[str, Any], keys_dir: Path, passphrase: str | None = None) -> dict[str, Any]:
     exe = openssl()
     public = load_public(keys_dir)
+    if keys_encrypted(keys_dir) and passphrase is None:
+        raise RecordError(f"the key in {keys_dir} needs its passphrase")
+    if not keys_encrypted(keys_dir):
+        passphrase = None
     data = canonical(bundle)
     digest = hashlib.sha256(data).hexdigest()
     msg = message(digest)
@@ -284,7 +316,7 @@ def sign(bundle: dict[str, Any], keys_dir: Path, passphrase: str | None = None) 
         for alg, name in KEY_FILES.items():
             spath = Path(tmp) / f"{alg}.sig"
             done = _run([exe, "pkeyutl", "-sign", "-inkey", str(keys_dir / name), "-rawin",
-                         "-in", str(mpath), "-out", str(spath)] + (["-passin", "stdin"] if passphrase else []),
+                         "-in", str(mpath), "-out", str(spath)] + (["-passin", "stdin"] if passphrase is not None else []),
                         "signing", passphrase)
             if done.returncode != 0:
                 raise RecordError(f"openssl could not sign with {keys_dir / name}"
