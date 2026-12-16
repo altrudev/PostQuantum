@@ -1,8 +1,13 @@
 # Releasing pqdocket (maintainer)
 
 Releases are built, signed and published from the maintainer's own machine (prometheus). The
-release key lives on a USB stick that is plugged in only while releasing, never on the VPS and
-never in a folder an AI agent's shell can read.
+release key lives on an encrypted USB stick, protected by a passphrase too, and is plugged in only
+for the signing step, never on the VPS.
+
+Be clear about the limit: while the stick is unlocked, any program running as you on that machine
+(an AI agent's shell included) could read the key files, and the passphrase is the remaining guard.
+So stop agent sessions on prometheus before signing (release.sh asks you to), and keep the stick
+unplugged the rest of the time.
 
 ## Once: make the release key
 1. Use an encrypted USB stick (Ubuntu's Disks app: format it with "Password protect volume
@@ -11,7 +16,7 @@ never in a folder an AI agent's shell can read.
 2. Plug it in; it appears under `/media/$USER/<label>`.
 3. In a terminal you type in yourself (not through an agent):
    ```bash
-   pqdocket keygen --keys /media/$USER/<label>/pqdocket-release
+   pqdocket keygen --passphrase --keys /media/$USER/<label>/pqdocket-release
    cp -r /media/$USER/<label>/pqdocket-release /media/$USER/<backup>/   # the backup stick
    ```
    It prints the key ID. `public-key.json` in that folder holds it too.
@@ -22,14 +27,17 @@ never in a folder an AI agent's shell can read.
 
 ## Each release
 1. Merge everything to `main` on GitHub; on prometheus: `git checkout main && git pull`.
-2. Plug in the stick, then:
+2. With the stick unplugged:
    ```bash
    scripts/release.sh                                   # dry run: checks, build, evidence
    PQDOCKET_RELEASE_KEYS=/media/$USER/<label>/pqdocket-release scripts/release.sh --publish
    ```
-   The release is signed (Ed25519 + ML-DSA-65), stamped by FreeTSA and sent to OpenTimestamps,
-   checked against `RELEASE-KEY-ID`, then published with `release-signature.json`.
-3. Unmount and unplug the stick.
+   It runs every check and builds everything first, prints the hashes, then asks you to stop agent
+   sessions and plug in the stick. It re-checks the built files, makes sure the key is the one in
+   `RELEASE-KEY-ID`, asks for the passphrase, signs (Ed25519 + ML-DSA-65), gets the FreeTSA stamp,
+   sends the hash to OpenTimestamps, and asks you to unplug the stick before it publishes.
+3. Check what was published from a fresh download:
+   `pqdocket verify-release <folder> --version <version> --key-id <RELEASE-KEY-ID>`.
 4. A few hours later (no key needed), complete the Bitcoin stamp and upload it again:
    ```bash
    pqdocket stamp release-out/release-signature.json
@@ -38,5 +46,6 @@ never in a folder an AI agent's shell can read.
 
 ## If the key is lost or exposed
 Make a new key (above), replace `RELEASE-KEY-ID` and the altru.dev copy, and say in the next
-release's notes and in SECURITY.md which key ID is retired and from when. Signatures made before
-the exposure stay checkable: their time stamps show when they existed.
+release's notes and in SECURITY.md which key ID is retired and from when. Every release signature
+carries a FreeTSA stamp (verify-release refuses one without), so releases signed before the
+exposure stay checkable: `pqdocket verify-release ... --key-id <old ID> --signed-before <date>`.

@@ -24,6 +24,7 @@ from .record import (
     default_keys_dir,
     format_key_id,
     keygen,
+    keys_encrypted,
     load_record,
     make_bundle,
     merge_stamps,
@@ -87,7 +88,7 @@ PRIVACY = ("Time stamps: only a hash is sent; FreeTSA, the OpenTimestamps calend
 
 def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, stamp: bool = False) -> None:
     folder = Path(keys).expanduser() if keys else default_keys_dir()
-    record = sign(make_bundle(result), folder)
+    record = sign(make_bundle(result), folder, ask_passphrase(folder))
     html = Path(record_path)
     said = []
     if stamp:
@@ -98,6 +99,14 @@ def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, st
         print(f"  {line}")
     print(f"Signed record written to {html} and {json_path}")
     print(f"Signer key ID: {format_key_id(record['signer']['key_id'])}")
+
+
+def ask_passphrase(folder: Path) -> str | None:
+    """The key's passphrase, asked on the terminal, if the key has one."""
+    if not keys_encrypted(folder):
+        return None
+    import getpass
+    return getpass.getpass(f"Passphrase for the key in {folder}: ")
 
 
 def _stamp_existing(path: Path) -> None:
@@ -148,33 +157,47 @@ def write_release_signature(record: dict[str, Any], path: Path, replace: bool = 
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def _verify_release(folder: Path, key_id: str | None, online: bool, signature: str | None) -> int:
+def _verify_release(folder: Path, key_id: str | None, online: bool, signature: str | None,
+                    version: str | None = None, signed_before: str | None = None,
+                    allow_unstamped: bool = False) -> int:
     if key_id is None or not key_id.strip():
-        raise RecordError("--key-id is required: the release key ID published in SECURITY.md and on altru.dev")
+        raise RecordError("--key-id is required: the release key ID published in RELEASE-KEY-ID and on altru.dev")
+    before = None
+    if signed_before:
+        from datetime import UTC, datetime
+        try:
+            before = datetime.fromisoformat(signed_before).replace(tzinfo=UTC)
+        except ValueError as exc:
+            raise RecordError("--signed-before takes a date like 2027-03-01 or 2027-03-01T12:00") from exc
     if online:
         print("Checking the Bitcoin stamp online: block heights are sent to public explorers.")
-    check = verify_release(folder, key_id, online=online, signature=Path(signature) if signature else None)
+    check = verify_release(folder, key_id, online=online, signature=Path(signature) if signature else None,
+                           version=version, signed_before=before, require_stamp=not allow_unstamped)
     for name, passed, detail in check.record.checks:
         print(f"{'[ok]' if passed else '[x] '} {name}: {detail}")
     for name, detail in check.record.notes:
         print(f"[--] {name}: {detail}")
-    marks = {"ok": "[ok]", "missing": "[--]", "changed": "[x] "}
+    marks = {"ok": "[ok]", "missing": "[--]", "changed": "[x] ", "symlink": "[x] ", "not covered": "[x] "}
     words = {"ok": "matches the signature", "missing": "not in this folder (not checked)",
-             "changed": "DIFFERENT from what was signed"}
+             "changed": "DIFFERENT from what was signed", "symlink": "is a link, not a file: not checked",
+             "not covered": "NOT covered by the signature: delete it or don't trust it"}
     for name, state in check.files:
         print(f"{marks[state]} {name}: {words[state]}")
-    if check.ok:
+    if check.record.ok:
         rel = check.record.bundle["release"]
+        print(f"\nRelease: {rel['name']} {rel['tag']}, commit {rel['commit']}, signed at "
+              f"{check.record.bundle['created_at']} (signer's clock)")
+    if check.ok:
+        good = sum(1 for _, st in check.files if st == "ok")
         when = "; ".join(f"existed by {t:%Y-%m-%d %H:%M:%S} UTC ({n})" for n, t in check.record.existed_by)
         if check.record.bitcoin:
             when = "; ".join(filter(None, [when, f"in Bitcoin block {check.record.bitcoin.height}"]))
-        print(f"\nValid: {rel['name']} {rel['version']} (commit {rel['commit'][:12]}), signed by the release key"
-              + (f", {when}" if when else "") + ".")
+        print(f"Valid for {good} of {len(check.record.bundle['release']['artifacts'])} signed files, signed by the "
+              f"release key, {when}.")
+        print("Check this is the version you meant: an older genuine release also checks as valid. The newest is "
+              "listed at https://github.com/altrudev/PostQuantum/releases (or pass --version).")
         return 0
-    if check.record.ok and not any(s == "ok" for _, s in check.files):
-        print("\nNOT VALID: none of the signed files are in this folder.")
-    else:
-        print("\nNOT VALID: " + "; ".join(check.record.problems or ["a file differs from what was signed"]))
+    print("\nNOT VALID: " + "; ".join(check.record.problems + check.problems))
     return 1
 
 
@@ -246,6 +269,8 @@ def main(argv: list[str] | None = None) -> int:
 
     kg = sub.add_parser("keygen", help="Make your own signing key (Ed25519 + ML-DSA-65) for records")
     kg.add_argument("--keys", help="key folder (default: ~/.config/pqdocket/keys)")
+    kg.add_argument("--passphrase", action="store_true",
+                    help="protect the private keys with a passphrase (asked twice; needed each time you sign)")
 
     sg = sub.add_parser("sign", help="Sign verdicts saved with check --output as a record")
     sg.add_argument("verdicts", help="verdicts JSON from pqdocket check --output")
@@ -267,6 +292,10 @@ def main(argv: list[str] | None = None) -> int:
     vr.add_argument("--key-id", help="the release key ID published in SECURITY.md and on altru.dev")
     vr.add_argument("--signature", help=f"signature file (default: {SIGNATURE_FILE} in the folder)")
     vr.add_argument("--online", action="store_true", help="also check the Bitcoin time stamp")
+    vr.add_argument("--version", help="fail unless the signature is for this version, e.g. 0.7.0")
+    vr.add_argument("--signed-before", metavar="DATE",
+                    help="fail unless FreeTSA shows it existed before DATE (UTC), e.g. a retired key's date")
+    vr.add_argument("--allow-unstamped", action="store_true", help=argparse.SUPPRESS)  # release.sh dry runs
 
     claim = sub.add_parser("claim", help='Add a claim in plain English, e.g. "api.example.com uses hybrid ML-KEM"')
     claim.add_argument("text")
@@ -287,7 +316,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "keygen":
             keys = Path(args.keys).expanduser() if args.keys else default_keys_dir()
-            public = keygen(keys)
+            phrase = None
+            if args.passphrase:
+                import getpass
+                phrase = getpass.getpass("Passphrase for the new key: ")
+                if len(phrase) < 12 or phrase != getpass.getpass("Same passphrase again: "):
+                    raise RecordError("the passphrases differ or are shorter than 12 characters")
+            public = keygen(keys, phrase)
             print(f"Signing key made in {keys} (Ed25519 + ML-DSA-65). Keep the .pem files private.")
             print(f"Key ID: {format_key_id(public['key_id'])}")
             print("Publish this key ID where people who check your records can find it.")
@@ -301,7 +336,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "verify":
             return _verify(Path(args.record), args.key_id, args.online)
         elif args.command == "verify-release":
-            return _verify_release(Path(args.folder), args.key_id, args.online, args.signature)
+            return _verify_release(Path(args.folder), args.key_id, args.online, args.signature, args.version,
+                                   args.signed_before, args.allow_unstamped)
         elif args.command == "import":
             _emit(import_cboms(args.cboms).to_dict(), args.output, "Inventory")
         elif args.command == "scan":

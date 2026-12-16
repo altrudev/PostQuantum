@@ -20,6 +20,11 @@ if $publish && [ -z "${PQDOCKET_RELEASE_KEYS:-}" ] && ! $unsigned; then
   echo "PQDOCKET_RELEASE_KEYS is not set: refusing to publish an unsigned release (add --unsigned to do it anyway)."
   exit 1
 fi
+keyid=""
+if [ -n "${PQDOCKET_RELEASE_KEYS:-}" ]; then
+  keyid=$(tr -d ' \n' < RELEASE-KEY-ID 2>/dev/null || true)
+  [[ "$keyid" =~ ^[0-9a-f]{64}$ ]] || { echo "RELEASE-KEY-ID is missing or not a 64-character key ID."; exit 1; }
+fi
 
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "Uncommitted changes: commit or stash first."; exit 1; }
 branch=$(git rev-parse --abbrev-ref HEAD)
@@ -43,10 +48,17 @@ cp dist/* "$out/"
 (cd "$out" && sha256sum ./*.whl ./*.tar.gz release-evidence.json > SHA256SUMS)
 assets=("$out"/*.whl "$out"/*.tar.gz "$out/release-evidence.json" "$out/SHA256SUMS")
 if [ -n "${PQDOCKET_RELEASE_KEYS:-}" ]; then
-  stamp=""
-  $publish || stamp="--no-stamp"   # a dry run doesn't contact the time-stamp services
-  $py scripts/sign_release.py --dir "$out" --keys "$PQDOCKET_RELEASE_KEYS" $stamp
-  "$(dirname "$py")/pqdocket" verify-release "$out" --key-id "$(cat RELEASE-KEY-ID 2>/dev/null || echo missing)" >/dev/null \
+  # Everything is built and checked before the key is needed: plug the stick in only now.
+  echo
+  echo "Ready to sign. Stop any AI agent sessions on this machine, then plug in and unlock the release key stick."
+  read -r -p "Press Enter when $PQDOCKET_RELEASE_KEYS is there... " _
+  (cd "$out" && sha256sum --quiet -c SHA256SUMS) || { echo "Files changed since they were built; not signing."; exit 1; }
+  stamp="" verify_opts=""
+  if ! $publish; then stamp="--no-stamp"; verify_opts="--allow-unstamped"; fi  # a dry run contacts no stamp service
+  $py scripts/sign_release.py --dir "$out" --keys "$PQDOCKET_RELEASE_KEYS" --expect-key-id "$keyid" $stamp
+  echo "Signed. Unmount and unplug the key stick now."
+  read -r -p "Press Enter when it is unplugged... " _
+  "$(dirname "$py")/pqdocket" verify-release "$out" --key-id "$keyid" --version "$version" $verify_opts >/dev/null \
     || { echo "The new release signature does not verify against RELEASE-KEY-ID."; exit 1; }
   assets+=("$out/release-signature.json")
 fi
@@ -56,9 +68,11 @@ cat "$out/SHA256SUMS"
 if ! $publish; then echo "Dry run: nothing published. Re-run with --publish to tag and release."; exit 0; fi
 git tag -a "$tag" -m "pqdocket $tag"
 git push -q origin "$tag"
-notes="Built and checked on the maintainer's machine with scripts/release.sh. release-evidence.json is this release's own evidence record. Check downloads with: sha256sum -c SHA256SUMS"
+notes="Built and checked on the maintainer's machine with scripts/release.sh. release-evidence.json is this release's own evidence record."
 if [ -n "${PQDOCKET_RELEASE_KEYS:-}" ]; then
-  notes="$notes. Signed with the release key (Ed25519 + ML-DSA-65) and time-stamped: pqdocket verify-release . --key-id \"$(cat RELEASE-KEY-ID)\" (key ID also in SECURITY.md and on altru.dev)."
+  notes="$notes Check the downloads with the release signature (Ed25519 + ML-DSA-65, time-stamped): put them in one folder and run: pqdocket verify-release . --version $version --key-id $keyid (compare that key ID with RELEASE-KEY-ID in the repository and the copy on altru.dev). SHA256SUMS only catches damaged downloads, not replaced ones."
+else
+  notes="$notes Not signed. SHA256SUMS only catches damaged downloads: sha256sum -c SHA256SUMS"
 fi
 gh release create "$tag" "${assets[@]}" --title "pqdocket $tag" --notes "$notes"
 echo "Published $tag"

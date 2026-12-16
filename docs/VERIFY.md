@@ -46,6 +46,7 @@ bundle = b64(r["bundle"])
 digest = hashlib.sha256(bundle).hexdigest()
 assert digest == r["sha256"], "bundle changed after signing"
 data = json.loads(bundle, object_pairs_hook=strict)
+assert data.get("bundle_type") == "pqdocket-verdicts", "not signed verdicts (a release signature? see below)"
 canon = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 assert canon.encode() == bundle, "bundle is not canonical"
 prefix = {"ed25519": "302a300506032b6570032100",
@@ -133,6 +134,28 @@ header must carry real proof of work. When `pqdocket stamp` completes a Bitcoin 
 calendar's answer only after the block header confirms it. The page checks FreeTSA itself and shows which Bitcoin block
 the proof claims; a page can't fetch Bitcoin headers. A stamp that fails its check makes the whole
 record invalid.
+
+## Checking a pqdocket release without pqdocket
+`release-signature.json` is a record too. Run the steps in section 3 on it, with the
+`bundle_type` line changed to expect `"pqdocket-release"`, and check the key ID against
+`RELEASE-KEY-ID` in the repository and the copy on altru.dev. Then compare the files:
+```bash
+python3 - <<'PY'
+import hashlib, json, os
+rel = json.load(open("bundle.json"))["release"]
+print("release:", rel["name"], rel["tag"], "commit", rel["commit"])
+listed = {a["name"]: a for a in rel["artifacts"]}
+for name in sorted(os.listdir(".")):
+    if name in listed:
+        data = open(name, "rb").read()
+        ok = len(data) == listed[name]["bytes"] and hashlib.sha256(data).hexdigest() == listed[name]["sha256"]
+        print(("ok " if ok else "DIFFERENT ") + name)
+    elif name.endswith((".whl", ".tar.gz")):
+        print("NOT SIGNED " + name)
+PY
+```
+Every package you install must say `ok`. A release signature also needs its FreeTSA stamp to
+check out (section "Time stamps"); `pqdocket verify-release` refuses one without it.
 
 ## What a valid record means
 - The verdicts are exactly what the holder of that key signed. Ed25519 and ML-DSA-65 both signed
