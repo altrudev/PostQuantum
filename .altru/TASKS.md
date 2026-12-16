@@ -30,7 +30,7 @@
 - [x] Scan build/deploy files, key-generation rules, hide .env values - check: tests/test_keymaterial.py
 - [x] Replace GitHub Actions with scripts/check.sh and scripts/release.sh - check: scripts/check.sh
 - [x] SECURITY.md: private vulnerability reporting link
-- [ ] Publish v0.4.0 (scripts/release.sh --publish) - waiting for Val
+- [x] Released as part of v0.6.0 (2026-12-16)
 
 ## R4 signed records  (specs/r4-signed-records.md)
 - [x] Val picks signing approach - A (hybrid Ed25519 + ML-DSA-65)
