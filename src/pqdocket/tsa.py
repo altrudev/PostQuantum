@@ -157,10 +157,15 @@ def _inspect(token: bytes) -> Times:
     if tags[:3] != [0x02, 0x31, 0x30] or tags[-1] != 0x31 or any(t == 0xA1 for t in tags) or \
             tags[3:-1] not in ([], [0xA0]):
         raise TSAError("unexpected parts in the token (CRLs or unknown fields)")
-    for part in sd[3:-1]:  # [0] certificates: only the pinned FreeTSA ones
+    seen: set[str] = set()
+    for part in sd[3:-1]:  # [0] certificates: only the pinned FreeTSA ones, each at most once
         for cert in _kids(token, part[1], part[2]):
-            if hashlib.sha256(token[_elem_start(cert):cert[2]]).hexdigest() not in ALLOWED_CERTS:
+            digest = hashlib.sha256(token[_elem_start(cert):cert[2]]).hexdigest()
+            if digest not in ALLOWED_CERTS:
                 raise TSAError("the token carries a certificate that is not FreeTSA's")
+            if digest in seen:
+                raise TSAError("a certificate appears twice in the token")
+            seen.add(digest)
     signers = _kids(token, sd[-1][1], sd[-1][2])
     if len(signers) != 1:
         raise TSAError("the token must have exactly one signer")

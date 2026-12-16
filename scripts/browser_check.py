@@ -99,6 +99,12 @@ def cases(keys: Path, other: Path) -> dict[str, tuple[dict[str, Any], str, bool]
     extra["stamps"][0]["token"] = base64.b64encode(
         with_extra_cert(base64.b64decode(done["stamps"][0]["token"]), (fix / "keys" / "ec-cert.der").read_bytes())).decode()
     out["FreeTSA token, extra certificate"] = (extra, "bad", False)
+    twice = copy.deepcopy(done)
+    tok = base64.b64decode(done["stamps"][0]["token"])
+    root = (ROOT / "src" / "pqdocket" / "data" / "freetsa-root.pem").read_text()
+    root_der = base64.b64decode("".join(root.strip().splitlines()[1:-1]))
+    twice["stamps"][0]["token"] = base64.b64encode(with_extra_cert(tok, root_der)).decode()
+    out["FreeTSA token, root twice"] = (twice, "bad", False)
     elsewhere = copy.deepcopy(done)
     elsewhere["stamps"][1]["proof"] = base64.b64encode((fix / "ots" / "merkle2.txt.ots").read_bytes()).decode()
     out["Bitcoin proof of something else"] = (elsewhere, "bad", False)

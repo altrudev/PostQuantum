@@ -92,6 +92,12 @@ form: `a6379e7cecc05faa3cbf076013d745e327bbbaa38c0b9af22469d4701d18aabc`):
 openssl ts -reply -token_in -in freetsa.tst -text | grep -E "Time stamp|Accuracy"
 openssl ts -verify -token_in -in freetsa.tst -digest $(cat stamped.hex) -CAfile cacert.pem
 ```
+pqdocket accepts tokens carrying only FreeTSA's current time-stamping certificate (SHA-256
+`32e841a95cc1164101ffde41298ef2fc75c1c4372ef095e88a6bbd47dfb191fc`, valid until 2040) and its
+root, each at most once. If FreeTSA renews its certificate early, `pqdocket stamp` reports "not
+stamped (... not FreeTSA's)" until pqdocket is updated with the new one; the Bitcoin stamp still
+works meanwhile.
+
 After FreeTSA's certificate expires (2040), add `-attime <stamp time as Unix seconds>` to the
 `-verify` line. pqdocket also refuses tokens that are not strict DER, carry CRLs or unsigned
 attributes, use another hash than SHA-256, or date from before 2025; plain openssl doesn't.

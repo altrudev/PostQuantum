@@ -272,10 +272,14 @@
     const S = pqdocketStamps;
     const ci = S.kids(S.readAll(token));
     const sd = S.kids(S.kids(ci[1])[0]);
+    const seen = new Set();
     for (const part of sd.slice(3, -1)) {
       if (part.tag !== 0xa0) continue;
       for (const cert of S.kids(part)) {
-        if (!ALLOWED_CERTS.has(hex(await sha256(S.raw(cert))))) throw new Error("the token carries a certificate that is not FreeTSA's");
+        const h = hex(await sha256(S.raw(cert)));
+        if (!ALLOWED_CERTS.has(h)) throw new Error("the token carries a certificate that is not FreeTSA's");
+        if (seen.has(h)) throw new Error("a certificate appears twice in the token");
+        seen.add(h);
       }
     }
   };

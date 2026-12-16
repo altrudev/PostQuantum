@@ -516,3 +516,34 @@ def test_unconfirmed_block_from_other_copy_not_taken(tmp_path: Path, monkeypatch
     saved = json.loads((tmp_path / "x.json").read_text())
     _, tree = ots.parse_file(base64.b64decode(_stamp(saved, "opentimestamps")["proof"]))
     assert not any(a.kind == "bitcoin" for a, _ in ots.attestations(tree))
+
+
+
+@pytestmark_openssl
+@pytest.mark.parametrize("which", [0, 1])
+def test_repeated_certificate_refused_like_the_page(which: int) -> None:
+    # Final-pass finding: a duplicated certificate was valid in the CLI, refused on the page.
+    from pqdocket import tsa
+    rec = stamped()
+    token = base64.b64decode(_stamp(rec, "rfc3161")["token"])
+    _, s, e = tsa._tlv(token, 0, len(token))
+    ci = tsa._kids(token, s, e)
+    sd_wrap = tsa._kids(token, ci[1][1], ci[1][2])[0]
+    sd = tsa._kids(token, sd_wrap[1], sd_wrap[2])
+    certs = tsa._kids(token, sd[3][1], sd[3][2])
+    again = token[_start(token, certs[which]):certs[which][2]]
+    raw = [token[_start(token, t):t[2]] for t in sd]
+    raw[3] = _enc(0xA0, token[sd[3][1]:sd[3][2]] + again)
+    bad = _enc(0x30, token[_start(token, ci[0]):ci[0][2]] + _enc(0xA0, _enc(0x30, b"".join(raw))))
+    _stamp(rec, "rfc3161")["token"] = base64.b64encode(bad).decode()
+    result = R.verify(rec)
+    assert not result.ok and "appears twice" in " ".join(result.problems)
+
+
+def test_pinned_tsa_certificate_is_the_one_freetsa_uses() -> None:
+    # If FreeTSA renews its certificate, the real fixtures and new stamps diverge: this pin is why.
+    from pqdocket import tsa
+    for name in ("stamped.json", "stamped-bitcoin.json"):
+        token = base64.b64decode(_stamp(json.loads((FIX / "records" / name).read_text()), "rfc3161")["token"])
+        tsa.inspect(token)  # raises if a carried certificate is not pinned
+    assert len(tsa.ALLOWED_CERTS) == 2

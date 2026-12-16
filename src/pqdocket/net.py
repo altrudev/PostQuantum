@@ -81,17 +81,20 @@ def _resolve(host: str, port: int, limit: float) -> list[Any]:
         raise OSError(str(exc)) from exc
 
 
-def _opener(sockets: list[socket.socket]) -> urllib.request.OpenerDirector:
-    """An opener whose connections are recorded, so a request past its deadline can be cut off."""
+def _opener(conns: list[Any]) -> urllib.request.OpenerDirector:
+    """An opener whose connections are recorded, so a request past its deadline can be cut off.
+    Each entry is the raw socket and the connection; after TLS starts, the connection's own
+    (TLS) socket is the one to shut down."""
     def connect(address: tuple[str, int], timeout: float = 20.0, *args: object) -> socket.socket:
         sock = _connect(address, timeout)
-        sockets.append(sock)
+        conns.append(sock)
         return sock
 
     class Conn(HTTPSConnection):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self._create_connection = connect
+            conns.append(self)
 
     class Https(urllib.request.HTTPSHandler):
         def https_open(self, req: urllib.request.Request) -> HTTPResponse:
@@ -136,7 +139,7 @@ def http(method: str, url: str, data: bytes | None = None, headers: dict[str, st
     for attempt in range(2):
         req = urllib.request.Request(url, data=data, method=method,
                                      headers={"User-Agent": USER_AGENT, **(headers or {})})
-        sockets: list[socket.socket] = []
+        sockets: list[Any] = []
         opener = _OPENER or _opener(sockets)
         try:
             status, body = _background(lambda: _fetch(req, opener, cap, min(timeout, 10.0), host),  # noqa: B023
@@ -144,7 +147,14 @@ def http(method: str, url: str, data: bytes | None = None, headers: dict[str, st
         except NetError:
             raise
         except TimeoutError as exc:
-            for sock in sockets:
+            for item in sockets:
+                sock = getattr(item, "sock", item)  # the connection's TLS socket, or a raw one
+                if sock is None:
+                    continue
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
                 try:
                     sock.close()
                 except OSError:
