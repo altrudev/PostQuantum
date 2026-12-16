@@ -2,7 +2,7 @@
 Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
 
 ## Now
-R4 signing merged (PR #12, 0.5.0, unreleased). Time stamps (F2) built on branch altru/r4-stamps -> 0.6.0, PR open, not yet independently reviewed.
+v0.6.0 released 2026-12-16 (https://github.com/altrudev/PostQuantum/releases/tag/v0.6.0): R0-R2, key/cert parsing, local scripts, R4 signed records + FreeTSA/Bitcoin time stamps. 248 tests passed in the release evidence.
 
 ## Last session (2026-12-15)
 - Val picked R4 approach A: hybrid Ed25519 + ML-DSA-65, both must verify.
@@ -29,10 +29,9 @@ R4 signing merged (PR #12, 0.5.0, unreleased). Time stamps (F2) built on branch 
 - Real end-to-end: record stamped 19:27 UTC, Bitcoin-complete in block 980319, verified online (2 explorers) and in all 3 browsers; both kept as fixtures.
 
 ## Next
-1. Val merges PR #13 (review, re-check and final pass done; all findings fixed).
-2. Release v0.6.0 with scripts/release.sh --publish when Val says.
-2. F2 stamps: FreeTSA + OpenTimestamps, opt-in --stamp, reuse PWX spike/lib/pwx-tsa.mjs / pwx-ots.mjs.
-3. Release 0.5.0 with scripts/release.sh --publish when Val says; then sign releases with the same scheme.
+1. Sign pqdocket's own releases with the hybrid scheme + stamps (scripts/release.sh).
+2. R3 evidence graph (stable fingerprints, verdict diffs).
+3. Backlog: use structural key/cert findings in `pqdocket check`; exact-path-only exclusion for _is_own_output.
 
 ## Gotchas
 - VPS has Python 3.12 and 3.14 only; 3.11 and 3.13 are not checked locally (check.sh says so).
