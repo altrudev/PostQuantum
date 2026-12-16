@@ -243,6 +243,21 @@ def make_bundle(result: dict[str, Any]) -> dict[str, Any]:
             "verdicts": result}
 
 
+def make_release_bundle(name: str, version: str, commit: str, files: list[Path]) -> dict[str, Any]:
+    """The bundle a release signature covers: which commit, and each file's size and SHA-256."""
+    arts = []
+    for f in sorted(files, key=lambda p: p.name):
+        h = hashlib.sha256()
+        with f.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        arts.append({"name": f.name, "bytes": f.stat().st_size, "sha256": h.hexdigest()})
+    release = {"name": name, "version": version, "tag": "v" + version, "commit": commit, "artifacts": arts}
+    if not _release_ok(release):
+        raise RecordError("release details are not in the expected form (commit, tag, file names)")
+    return {"bundle_type": "pqdocket-release", "bundle_version": 1, "created_at": utc_now(), "release": release}
+
+
 def sign(bundle: dict[str, Any], keys_dir: Path) -> dict[str, Any]:
     exe = openssl()
     public = load_public(keys_dir)
@@ -268,7 +283,8 @@ def sign(bundle: dict[str, Any], keys_dir: Path) -> dict[str, Any]:
               "signer": {"key_id": public["key_id"], "ed25519": public["ed25519"],
                          "ml_dsa_65": public["ml_dsa_65"]},
               "signatures": signatures, "stamps": []}
-    result = verify(record)
+    kind = "release" if bundle.get("bundle_type") == "pqdocket-release" else "verdicts"
+    result = verify(record, kind=kind)
     if not result.ok:  # never hand out a record that does not verify
         raise RecordError("the new record did not verify: " + "; ".join(result.problems))
     return record
@@ -340,8 +356,40 @@ def stamp_digest(record: dict[str, Any]) -> bytes:
     return hashlib.sha256(STAMP_DOMAIN + text).digest()
 
 
+KINDS = {"verdicts": ("pqdocket-verdicts", "pqdocket verdicts"),
+         "release": ("pqdocket-release", "a pqdocket release")}
+HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
+
+
+def _release_ok(release: Any) -> bool:
+    """A release bundle: name, version, tag, commit, and the artifacts by name, size and SHA-256."""
+    if not isinstance(release, dict) or set(release) != {"name", "version", "tag", "commit", "artifacts"}:
+        return False
+    if not all(isinstance(release[k], str) for k in ("name", "version", "tag", "commit")):
+        return False
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", release["commit"]) or release["tag"] != "v" + release["version"]:
+        return False
+    arts = release["artifacts"]
+    if not isinstance(arts, list) or not 1 <= len(arts) <= 64:
+        return False
+    names = set()
+    for a in arts:
+        if not isinstance(a, dict) or set(a) != {"name", "bytes", "sha256"}:
+            return False
+        if not isinstance(a["name"], str) or not ARTIFACT_NAME.match(a["name"]) or a["name"] in names:
+            return False
+        if type(a["bytes"]) is not int or a["bytes"] < 0 or not isinstance(a["sha256"], str) \
+                or not HEX_SHA256.match(a["sha256"]):
+            return False
+        names.add(a["name"])
+    return True
+
+
 def verify(record: dict[str, Any], expected_key_id: str | None = None, online: bool = False,
-           header_for: Callable[[int], ots.Header] | None = None) -> Verification:
+           header_for: Callable[[int], ots.Header] | None = None, kind: str = "verdicts") -> Verification:
+    """Check a record. `kind` is what the caller expects it to hold: a record of the other kind
+    (a signed release offered as verdicts, or the reverse) fails the Contents check."""
     out = Verification()
     problem = _shape(record)
     if problem:
@@ -366,10 +414,11 @@ def verify(record: dict[str, Any], expected_key_id: str | None = None, online: b
     except (UnicodeDecodeError, ValueError, RecordError, RecursionError):
         bundle, same = {}, False
     out.add("Canonical form", same, "bundle is in canonical form" if same else "bundle is not canonical JSON")
-    kind = isinstance(bundle, dict) and bundle.get("bundle_type") == "pqdocket-verdicts" and \
+    btype, label = KINDS[kind]
+    good = isinstance(bundle, dict) and bundle.get("bundle_type") == btype and \
         type(bundle.get("bundle_version")) is int and bundle.get("bundle_version") == 1 and \
-        isinstance(bundle.get("verdicts"), dict)
-    out.add("Contents", kind, "pqdocket verdicts, bundle version 1" if kind else "not pqdocket verdicts")
+        (isinstance(bundle.get("verdicts"), dict) if kind == "verdicts" else _release_ok(bundle.get("release")))
+    out.add("Contents", good, f"{label}, bundle version 1" if good else f"not {label}")
     out.bundle = bundle if isinstance(bundle, dict) else {}
 
     kid = key_id(spki["ed25519"], spki["ml_dsa_65"])

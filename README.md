@@ -70,7 +70,7 @@ The inventory gives every cryptographic asset a quantum-relevance class, where i
 - Oversized and unreadable files are counted as skipped, and files of types it doesn't read are counted as not scanned; nothing is dropped silently.
 - Strict, versioned report schema (1.1.0), checked on every run of `scripts/check.sh`.
 - Local checks on Python 3.11 to 3.14 (`scripts/check.sh`: lint, type check, tests, self-scan).
-- Every release ships its own evidence record (`release-evidence.json`) and `SHA256SUMS`.
+- Every release ships its own evidence record (`release-evidence.json`) and `SHA256SUMS`; from v0.7.0 also `release-signature.json`, signed with the release key and time-stamped (`pqdocket verify-release`, see SECURITY.md).
 - CycloneDX CBOM import (1.6, 1.7) into a normalized, versioned inventory (`schemas/inventory.schema.json`), and CBOM export (1.7) validated against the official CycloneDX schema.
 - Automatic claims check (`pqdocket check`): proposes claims, checks them with disproof attempts, explains every gap; claims file and plain-English claims.
 - Signed, self-checking evidence records (`pqdocket keygen`, `check --sign`, `verify`): hybrid Ed25519 + ML-DSA-65 with the operator's own key; the HTML checks itself offline in Chromium, Firefox and WebKit.

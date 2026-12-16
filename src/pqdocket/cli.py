@@ -31,6 +31,7 @@ from .record import (
     verify,
     write_record,
 )
+from .release import SIGNATURE_FILE, verify_release
 from .scanner import scan_path
 
 MARKS = {"verified": "[ok]", "partial": "[~]", "unknown": "[?]", "not_compliant": "[x]"}
@@ -101,6 +102,20 @@ def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, st
 
 def _stamp_existing(path: Path) -> None:
     loaded = load_record(path)
+    bundle_kind = _record_kind(loaded.record)
+    if bundle_kind == "release":  # a release signature is a .json file only, no page
+        if path.suffix.lower() != ".json":
+            raise RecordError("a release signature is a .json file")
+        check = verify(loaded.record, kind="release")
+        if not check.ok:
+            raise RecordError("this signature does not verify, so it won't be stamped: " + "; ".join(check.problems))
+        print(PRIVACY)
+        said = add_stamps(loaded.record)
+        write_release_signature(loaded.record, path, replace=True)
+        for line in said:
+            print(f"  {line}")
+        print(f"Updated {path}")
+        return
     is_page = path.suffix.lower() in (".html", ".htm")
     sibling = path.with_suffix(".json") if is_page else path.with_suffix(".html")
     print(PRIVACY)
@@ -116,10 +131,59 @@ def _stamp_existing(path: Path) -> None:
     print(f"Updated {html} and {json_path}")
 
 
+def _record_kind(record: dict[str, Any]) -> str:
+    """Which kind the signed bundle says it is (only to choose how to check it; verify() then
+    requires that kind)."""
+    import base64
+    try:
+        data = json.loads(base64.b64decode(record.get("bundle", ""), validate=True))
+    except (ValueError, TypeError):
+        return "verdicts"
+    return "release" if isinstance(data, dict) and data.get("bundle_type") == "pqdocket-release" else "verdicts"
+
+
+def write_release_signature(record: dict[str, Any], path: Path, replace: bool = False) -> None:
+    if path.exists() and not replace:
+        raise RecordError(f"{path} already exists")
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _verify_release(folder: Path, key_id: str | None, online: bool, signature: str | None) -> int:
+    if key_id is None or not key_id.strip():
+        raise RecordError("--key-id is required: the release key ID published in SECURITY.md and on altru.dev")
+    if online:
+        print("Checking the Bitcoin stamp online: block heights are sent to public explorers.")
+    check = verify_release(folder, key_id, online=online, signature=Path(signature) if signature else None)
+    for name, passed, detail in check.record.checks:
+        print(f"{'[ok]' if passed else '[x] '} {name}: {detail}")
+    for name, detail in check.record.notes:
+        print(f"[--] {name}: {detail}")
+    marks = {"ok": "[ok]", "missing": "[--]", "changed": "[x] "}
+    words = {"ok": "matches the signature", "missing": "not in this folder (not checked)",
+             "changed": "DIFFERENT from what was signed"}
+    for name, state in check.files:
+        print(f"{marks[state]} {name}: {words[state]}")
+    if check.ok:
+        rel = check.record.bundle["release"]
+        when = "; ".join(f"existed by {t:%Y-%m-%d %H:%M:%S} UTC ({n})" for n, t in check.record.existed_by)
+        if check.record.bitcoin:
+            when = "; ".join(filter(None, [when, f"in Bitcoin block {check.record.bitcoin.height}"]))
+        print(f"\nValid: {rel['name']} {rel['version']} (commit {rel['commit'][:12]}), signed by the release key"
+              + (f", {when}" if when else "") + ".")
+        return 0
+    if check.record.ok and not any(s == "ok" for _, s in check.files):
+        print("\nNOT VALID: none of the signed files are in this folder.")
+    else:
+        print("\nNOT VALID: " + "; ".join(check.record.problems or ["a file differs from what was signed"]))
+    return 1
+
+
 def _verify(path: Path, key_id: str | None, online: bool = False) -> int:
     if key_id is not None and not key_id.strip():
         raise RecordError("--key-id is empty; give the full key ID the signer published")
     loaded = load_record(path)
+    if _record_kind(loaded.record) == "release":
+        raise RecordError("this is a signed release, not verdicts: use pqdocket verify-release")
     if online and any(isinstance(st, dict) and st.get("type") == "opentimestamps"
                       for st in loaded.record.get("stamps") or []):
         print("Checking the Bitcoin stamp online: block heights are sent to public explorers.")
@@ -198,6 +262,12 @@ def main(argv: list[str] | None = None) -> int:
     vf.add_argument("--online", action="store_true",
                     help="also check the Bitcoin time stamp against block headers from public explorers")
 
+    vr = sub.add_parser("verify-release", help="Check downloaded pqdocket release files against their signature")
+    vr.add_argument("folder", nargs="?", default=".", help="folder with the downloaded files (default: here)")
+    vr.add_argument("--key-id", help="the release key ID published in SECURITY.md and on altru.dev")
+    vr.add_argument("--signature", help=f"signature file (default: {SIGNATURE_FILE} in the folder)")
+    vr.add_argument("--online", action="store_true", help="also check the Bitcoin time stamp")
+
     claim = sub.add_parser("claim", help='Add a claim in plain English, e.g. "api.example.com uses hybrid ML-KEM"')
     claim.add_argument("text")
     claim.add_argument("--target", default=".", help="project folder (default: current folder)")
@@ -230,6 +300,8 @@ def main(argv: list[str] | None = None) -> int:
             _stamp_existing(Path(args.record))
         elif args.command == "verify":
             return _verify(Path(args.record), args.key_id, args.online)
+        elif args.command == "verify-release":
+            return _verify_release(Path(args.folder), args.key_id, args.online, args.signature)
         elif args.command == "import":
             _emit(import_cboms(args.cboms).to_dict(), args.output, "Inventory")
         elif args.command == "scan":
