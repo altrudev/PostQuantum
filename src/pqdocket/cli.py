@@ -101,15 +101,15 @@ def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, st
 
 def _stamp_existing(path: Path) -> None:
     loaded = load_record(path)
-    sibling = path.with_suffix(".json" if path.suffix.lower() in (".html", ".htm") else ".html")
-    if sibling.exists():  # keep whatever stamps the other copy already has
-        merge_stamps(loaded.record, load_record(sibling).record)
+    is_page = path.suffix.lower() in (".html", ".htm")
+    sibling = path.with_suffix(".json") if is_page else path.with_suffix(".html")
+    print(PRIVACY)
+    said = merge_stamps(loaded.record, load_record(sibling).record) if sibling.exists() else []
     check = verify(loaded.record)
     if not check.ok:
         raise RecordError("this record does not verify, so it won't be stamped: " + "; ".join(check.problems))
-    print(PRIVACY)
-    said = add_stamps(loaded.record)
-    html = path.with_suffix(".html")
+    said += add_stamps(loaded.record)
+    html = path if is_page else sibling
     json_path = write_record(loaded.record, html)
     for line in said:
         print(f"  {line}")

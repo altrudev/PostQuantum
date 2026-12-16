@@ -5,11 +5,10 @@
 from __future__ import annotations
 
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
 from http.client import HTTPResponse, HTTPSConnection
 from typing import Any
 
@@ -52,69 +51,106 @@ def _connect(address: tuple[str, int], timeout: float = 20.0, source_address: ob
     raise last
 
 
-_DNS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pqdocket-dns")
+def _background(fn: Any, limit: float, what: str) -> Any:
+    """Run fn in a daemon thread and wait at most `limit` seconds (a stuck call can't keep
+    pqdocket from exiting)."""
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except Exception as exc:  # noqa: BLE001 - handed to the caller, re-raised there
+            box["error"] = exc
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise TimeoutError(what)
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
 
 
 def _resolve(host: str, port: int, limit: float) -> list[Any]:
     """getaddrinfo has no timeout of its own: give it one."""
-    future = _DNS.submit(socket.getaddrinfo, host, port, 0, socket.SOCK_STREAM)
     try:
-        return future.result(timeout=limit)
-    except FutureTimeout as exc:
-        raise OSError(f"looking up {host} took too long") from exc
+        return list(_background(lambda: socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM), limit,
+                                f"looking up {host} took too long"))
+    except TimeoutError as exc:
+        raise OSError(str(exc)) from exc
 
 
-class _Conn(HTTPSConnection):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = _connect
+def _opener(sockets: list[socket.socket]) -> urllib.request.OpenerDirector:
+    """An opener whose connections are recorded, so a request past its deadline can be cut off."""
+    def connect(address: tuple[str, int], timeout: float = 20.0, *args: object) -> socket.socket:
+        sock = _connect(address, timeout)
+        sockets.append(sock)
+        return sock
+
+    class Conn(HTTPSConnection):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._create_connection = connect
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, req: urllib.request.Request) -> HTTPResponse:
+            return self.do_open(Conn, req)
+
+    return urllib.request.build_opener(_NoRedirect(), Https())
 
 
-class _Https(urllib.request.HTTPSHandler):
-    def https_open(self, req: urllib.request.Request) -> HTTPResponse:
-        return self.do_open(_Conn, req)
+_OPENER: urllib.request.OpenerDirector | None = None  # tests may set a fixed opener
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect(), _Https())
+def _fetch(req: urllib.request.Request, opener: urllib.request.OpenerDirector, cap: int,
+           per_read: float, host: str) -> tuple[int, bytes]:
+    try:
+        resp = opener.open(req, timeout=per_read)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        status = resp.status if hasattr(resp, "status") else resp.code
+        read = getattr(resp, "read1", None) or resp.read  # read1: what has arrived, not all n bytes
+        chunks, total = [], 0
+        while True:
+            chunk = read(min(8192, cap + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > cap:
+                raise NetError(f"{host} answered with too much data")
+    return status, b"".join(chunks)
 
 
 def http(method: str, url: str, data: bytes | None = None, headers: dict[str, str] | None = None,
          cap: int = 64 * 1024, timeout: float = 20.0, retry_429: bool = False) -> tuple[int, bytes]:
-    """(status, body). Each attempt has one overall deadline (`timeout` seconds), not just a per-read
-    timeout, so a server sending a byte at a time can't hold pqdocket for long.
-    Raises NetError when the host can't be reached, is too slow, or answers too much."""
+    """(status, body). Each attempt, from DNS to the last byte, has one overall deadline of
+    `timeout` seconds: past it, its connections are closed. Raises NetError when the host can't be
+    reached, is too slow, or answers too much."""
     if not url.startswith("https://"):
         raise NetError(f"refusing a non-https address: {url}")
     host = url.split("/")[2]
     status, body = 0, b""
     for attempt in range(2):
-        deadline = time.monotonic() + timeout
         req = urllib.request.Request(url, data=data, method=method,
                                      headers={"User-Agent": USER_AGENT, **(headers or {})})
+        sockets: list[socket.socket] = []
+        opener = _OPENER or _opener(sockets)
         try:
-            try:
-                resp = _OPENER.open(req, timeout=min(timeout, 10.0))
-            except urllib.error.HTTPError as exc:
-                resp = exc
-            with resp:
-                status = resp.status if hasattr(resp, "status") else resp.code
-                # read1 returns what has arrived; read(n) would wait for all n bytes.
-                read = getattr(resp, "read1", None) or resp.read
-                chunks, total = [], 0
-                while True:
-                    if time.monotonic() > deadline:
-                        raise NetError(f"{host} was too slow to answer")
-                    chunk = read(min(8192, cap + 1 - total))
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    total += len(chunk)
-                    if total > cap:
-                        raise NetError(f"{host} answered with too much data")
-                body = b"".join(chunks)
+            status, body = _background(lambda: _fetch(req, opener, cap, min(timeout, 10.0), host),  # noqa: B023
+                                       timeout, f"{host} was too slow to answer")
         except NetError:
             raise
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except TimeoutError as exc:
+            for sock in sockets:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            raise NetError(str(exc)) from exc
+        except (urllib.error.URLError, OSError) as exc:
             raise NetError(f"could not reach {host}: {exc}") from exc
         if status == 429 and retry_429 and attempt == 0:
             time.sleep(4)

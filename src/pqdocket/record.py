@@ -455,21 +455,59 @@ def _verify_stamps(out: Verification, record: dict[str, Any], exe: str, online: 
             out.notes.append(("Bitcoin time stamp", f"couldn't check against Bitcoin now: {exc}"))
 
 
-def merge_stamps(record: dict[str, Any], other: dict[str, Any]) -> None:
-    """Take stamps from another copy of the same signed record (e.g. the .json beside the .html)."""
+def merge_stamps(record: dict[str, Any], other: dict[str, Any],
+                 header_for: Callable[[int], ots.Header] | None = None) -> list[str]:
+    """Take stamps from another copy of the same signed record (e.g. the .json beside the .html).
+
+    A Bitcoin part from the other copy is taken only once its block header confirms it, as with
+    an answer from a calendar. Returns what happened."""
+    for name, rec in (("this record", record), ("the other copy", other)):
+        problem = _shape(rec)
+        if problem:
+            raise RecordError(f"{name} is not a well-formed record: {problem}")
     if any(record[k] != other[k] for k in ("bundle", "sha256", "signer", "signatures")):
         raise RecordError("the .html and .json copies hold different signed records; keep one and try again")
     mine = {st["type"]: st for st in record["stamps"]}
+    said = []
     for st in other["stamps"]:
-        if st["type"] not in mine:
-            mine[st["type"]] = st
-        elif st["type"] == "opentimestamps" and st["proof"] != mine[st["type"]]["proof"]:
-            d1, t1 = ots.parse_file(_b64(mine[st["type"]]["proof"], "proof"))
+        kind = st["type"]
+        if kind == "rfc3161":
+            mine.setdefault(kind, st)
+            continue
+        try:
             d2, t2 = ots.parse_file(_b64(st["proof"], "proof"))
-            if d1 == d2:
-                mine[st["type"]] = {"type": "opentimestamps", "proof": base64.b64encode(
-                    ots.to_file(ots.merge(t1, t2))).decode()}
+        except (ots.OTSError, RecordError):
+            said.append("Bitcoin: the other copy's proof can't be read; not taken")
+            continue
+        if d2 != stamp_digest(record):
+            said.append("Bitcoin: the other copy's proof is for something else; not taken")
+            continue
+        if any(a.kind == "bitcoin" for a, _ in ots.attestations(t2)):
+            try:
+                ots.confirm(t2, header_for or ots.default_headers())
+            except (ots.OTSError, NetError) as exc:
+                said.append(f"Bitcoin: the other copy's block wasn't confirmed ({exc}); not taken")
+                if kind in mine:
+                    continue
+                pending = _pending_only(t2)
+                if pending is None:
+                    continue
+                t2 = pending
+        if kind in mine:
+            _, t1 = ots.parse_file(_b64(mine[kind]["proof"], "proof"))
+            t2 = ots.merge(t1, t2)
+        mine[kind] = {"type": kind, "proof": base64.b64encode(ots.to_file(t2)).decode()}
     record["stamps"] = [mine[k] for k in ("rfc3161", "opentimestamps") if k in mine]
+    return said
+
+
+def _pending_only(tree: ots.Node) -> ots.Node | None:
+    """The tree without its Bitcoin branches (keeps what calendars can still complete)."""
+    def strip(node: ots.Node) -> bool:
+        node.atts = [a for a in node.atts if a.kind != "bitcoin"]
+        node.ops = [(op, arg, child) for op, arg, child in node.ops if strip(child)]
+        return bool(node.atts or node.ops)
+    return tree if strip(tree) else None
 
 
 def add_stamps(record: dict[str, Any], freetsa: bool = True, bitcoin: bool = True,
@@ -502,10 +540,20 @@ def add_stamps(record: dict[str, Any], freetsa: bool = True, bitcoin: bool = Tru
                 said.append(f"Bitcoin: not stamped ({exc})")
         else:
             _, tree = ots.parse_file(_b64(stamps["opentimestamps"]["proof"], "OpenTimestamps proof"))
+            headers = header_for or ots.default_headers()
+            done = False
             if any(a.kind == "bitcoin" for a, _ in ots.attestations(tree)):
-                said.append("Bitcoin: already in a block")
-            else:
-                kept, why = ots.upgrade(tree, header_for or ots.default_headers())
+                try:
+                    block = ots.confirm(tree, headers)
+                    said.append(f"Bitcoin: already in block {block.height} (checked)")
+                    done = True
+                except ots.ProofError as exc:
+                    said.append(f"Bitcoin: the proof's block doesn't check out ({exc}); asking the calendars again")
+                except (ots.OTSError, NetError) as exc:
+                    said.append(f"Bitcoin: claims a block, couldn't check it now ({exc})")
+                    done = True
+            if not done:
+                kept, why = ots.upgrade(tree, headers)
                 if kept:
                     stamps["opentimestamps"]["proof"] = base64.b64encode(ots.to_file(tree)).decode()
                     said.append("Bitcoin: completed and checked against the block header")
@@ -624,7 +672,7 @@ def _replaceable(path: Path) -> bool:
 
 def write_record(record: dict[str, Any], html_path: Path) -> Path:
     """Write the page and its .json copy. Never replaces a file that is not a pqdocket record."""
-    if html_path.suffix.lower() != ".html":
+    if html_path.suffix.lower() not in (".html", ".htm"):
         raise RecordError("the record name must end in .html (a .json copy is written next to it)")
     json_path = html_path.with_suffix(".json")
     for target in (html_path, json_path):

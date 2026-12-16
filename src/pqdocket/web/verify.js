@@ -257,11 +257,27 @@
     let slack = m[7] ? Number("0." + m[7]) : 0;
     if (f.length > 5 && f[5].tag === 0x30) {
       for (const a of S.kids(f[5])) {
-        const v = S.content(a).reduce((n, b) => n * 256 + b, 0);
-        slack += ({ 0x02: 1, 0x80: 0.001, 0x81: 0.000001 }[a.tag] || 0) * v;
+        const c = S.content(a);
+        if (c.length === 0 || c.length > 4 || c[0] & 0x80) throw new Error("the token's accuracy is not valid");
+        slack += ({ 0x02: 1, 0x80: 0.001, 0x81: 0.000001 }[a.tag] || 0) * c.reduce((n, b) => n * 256 + b, 0);
       }
     }
-    return whole + Math.ceil(slack) * 1000;
+    if (slack > 3600) throw new Error("the token's accuracy is too loose to date anything");
+    return { gen: whole, bound: whole + Math.ceil(slack) * 1000 };
+  };
+  // The only certificates a token may carry (SHA-256 of DER), as pqdocket's tsa.ALLOWED_CERTS.
+  const ALLOWED_CERTS = new Set(["32e841a95cc1164101ffde41298ef2fc75c1c4372ef095e88a6bbd47dfb191fc",
+    "a6379e7cecc05faa3cbf076013d745e327bbbaa38c0b9af22469d4701d18aabc"]);
+  const checkCerts = async (token) => {
+    const S = pqdocketStamps;
+    const ci = S.kids(S.readAll(token));
+    const sd = S.kids(S.kids(ci[1])[0]);
+    for (const part of sd.slice(3, -1)) {
+      if (part.tag !== 0xa0) continue;
+      for (const cert of S.kids(part)) {
+        if (!ALLOWED_CERTS.has(hex(await sha256(S.raw(cert))))) throw new Error("the token carries a certificate that is not FreeTSA's");
+      }
+    }
   };
   // The stamps cover the signed hash and both signatures (same text as pqdocket's stamp_digest).
   const checkStamps = async (record, sigs, digest) => {
@@ -271,9 +287,11 @@
     for (const st of record.stamps) {
       if (st.type === "rfc3161") {
         try {
-          const got = await pqdocketStamps.verifyToken(b64(st.token), stamped);
-          const bound = tokenBound(got.tstInfo);
-          if (bound < MIN_TIME) throw new Error("the token's time is before 2025, which no pqdocket record can be");
+          const token = b64(st.token);
+          await checkCerts(token);
+          const got = await pqdocketStamps.verifyToken(token, stamped);
+          const { gen, bound } = tokenBound(got.tstInfo);
+          if (gen < MIN_TIME) throw new Error("the token's time is before 2025, which no pqdocket record can be");
           existedBy.push(bound);
           check("FreeTSA time stamp", "pass", `existed by ${utc(bound)} (FreeTSA's signature is classical` +
             (hasBitcoin ? "; the Bitcoin stamp does not depend on it)" : ")"));

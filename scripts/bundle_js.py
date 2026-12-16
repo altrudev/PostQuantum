@@ -150,7 +150,7 @@ def bundles() -> dict[Path, str]:
             {"verifyToken": ("pwx-tsa.mjs", "verifyToken"), "parseFile": ("pwx-ots.mjs", "parseFile"),
              "attestations": ("pwx-ots.mjs", "attestations"), "allowedCalendar": ("pwx-ots.mjs", "allowedCalendar"),
              "readAll": ("pwx-asn1.mjs", "readAll"), "kids": ("pwx-asn1.mjs", "kids"),
-             "content": ("pwx-asn1.mjs", "content")}),
+             "content": ("pwx-asn1.mjs", "content"), "raw": ("pwx-asn1.mjs", "raw")}),
     }
 
 

@@ -17,6 +17,18 @@ except R.RecordError:
     HAVE_OPENSSL = False
 
 FIX = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests never reach the internet; a test that needs an answer stubs it."""
+    from pqdocket import net, tsa
+
+    def refuse(*args: object, **kwargs: object) -> tuple[int, bytes]:
+        raise net.NetError("network disabled in tests")
+
+    monkeypatch.setattr(ots, "http", refuse)
+    monkeypatch.setattr(tsa, "http", refuse)
 OTS = FIX / "ots"
 
 
@@ -312,7 +324,8 @@ def test_token_time_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     from datetime import UTC, datetime
 
     from pqdocket import tsa
-    monkeypatch.setattr(tsa, "inspect", lambda token: datetime(2016, 12, 22, tzinfo=UTC))
+    old = datetime(2016, 12, 22, tzinfo=UTC)
+    monkeypatch.setattr(tsa, "inspect", lambda token: tsa.Times(old, old))
     with pytest.raises(tsa.TSAError, match="before 2025"):
         tsa.verify("openssl", b"x", b"\0" * 32)
 
@@ -364,7 +377,7 @@ def test_stamp_merges_the_other_copy(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert main(["stamp", str(tmp_path / "x.html")]) == 0
     saved = json.loads((tmp_path / "x.json").read_text())
     assert saved["stamps"] == done["stamps"]
-    assert "already in a block" in capsys.readouterr().out
+    assert "already in block 980319 (checked)" in capsys.readouterr().out
 
 
 @pytestmark_openssl
@@ -380,7 +393,8 @@ def test_summary_names_each_source(tmp_path: Path, capsys: pytest.CaptureFixture
             "2026-12-15 20:03 UTC") in out
 
 
-def test_slow_server_hits_the_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("slow_part", ["body", "headers"])
+def test_slow_server_hits_the_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slow_part: str) -> None:
     # Review finding: one byte at a time kept a request going for minutes.
     import socket
     import ssl
@@ -403,10 +417,13 @@ def test_slow_server_hits_the_deadline(tmp_path: Path, monkeypatch: pytest.Monke
         conn, _ = server.accept()
         with ctx.wrap_socket(conn, server_side=True) as c:
             c.recv(4096)
-            c.send(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
-            for _ in range(20):
+            head = b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"
+            if slow_part == "body":
+                c.send(head)
+            drip = (b"x" if slow_part == "body" else head[:1]) * 20
+            for i in range(20):
                 try:
-                    c.send(b"x")
+                    c.send(drip[i:i + 1] if slow_part == "body" else head[i:i + 1])
                 except OSError:
                     return
                 time.sleep(0.5)
@@ -421,3 +438,81 @@ def test_slow_server_hits_the_deadline(tmp_path: Path, monkeypatch: pytest.Monke
         net.http("GET", f"https://localhost:{port}/x", timeout=2.0)
     assert time.monotonic() - started < 5
     server.close()
+
+
+# ---------------------------------------------------------------- re-review findings
+
+@pytestmark_openssl
+@pytest.mark.parametrize("seconds", [2**80, 2**1100, 4000])
+def test_absurd_accuracy_is_refused_not_a_crash(seconds: int) -> None:
+    from pqdocket import tsa
+    rec = stamped()
+    token = base64.b64decode(_stamp(rec, "rfc3161")["token"])
+    # Put an accuracy field with `seconds` into a copy of the real TSTInfo, then into the token.
+    _, s, e = tsa._tlv(token, 0, len(token))
+    ci = tsa._kids(token, s, e)
+    sd_wrap = tsa._kids(token, ci[1][1], ci[1][2])[0]
+    sd = tsa._kids(token, sd_wrap[1], sd_wrap[2])
+    eci = tsa._kids(token, sd[2][1], sd[2][2])
+    octet = tsa._kids(token, eci[1][1], eci[1][2])[0]
+    info = token[octet[1]:octet[2]]
+    _, i1, i2 = tsa._tlv(info, 0, len(info))
+    fields = tsa._kids(info, i1, i2)
+    acc = _enc(0x30, _enc(0x02, seconds.to_bytes((seconds.bit_length() + 8) // 8, "big")))
+    new_fields = b"".join(info[_start(info, f):f[2]] if k != 5 else acc for k, f in enumerate(fields))
+    new_info = _enc(0x30, new_fields)
+    new_eci = _enc(0x30, token[_start(token, eci[0]):eci[0][2]] + _enc(0xA0, _enc(0x04, new_info)))
+    raw = [token[_start(token, t):t[2]] for t in sd]
+    raw[2] = new_eci
+    bad = _enc(0x30, token[_start(token, ci[0]):ci[0][2]] + _enc(0xA0, _enc(0x30, b"".join(raw))))
+    _stamp(rec, "rfc3161")["token"] = base64.b64encode(bad).decode()
+    result = R.verify(rec)  # must not raise
+    assert not result.ok and any("FreeTSA" in p for p in result.problems)
+
+
+@pytestmark_openssl
+def test_extra_certificate_refused_on_both_sides() -> None:
+    rec = stamped()
+    token = base64.b64decode(_stamp(rec, "rfc3161")["token"])
+    from pqdocket import tsa
+    _, s, e = tsa._tlv(token, 0, len(token))
+    ci = tsa._kids(token, s, e)
+    sd_wrap = tsa._kids(token, ci[1][1], ci[1][2])[0]
+    sd = tsa._kids(token, sd_wrap[1], sd_wrap[2])
+    raw = [token[_start(token, t):t[2]] for t in sd]
+    certs = sd[3]
+    extra = (FIX / "keys" / "ec-cert.der").read_bytes()
+    raw[3] = _enc(0xA0, token[certs[1]:certs[2]] + extra)
+    bad = _enc(0x30, token[_start(token, ci[0]):ci[0][2]] + _enc(0xA0, _enc(0x30, b"".join(raw))))
+    _stamp(rec, "rfc3161")["token"] = base64.b64encode(bad).decode()
+    result = R.verify(rec)
+    assert not result.ok and "not FreeTSA's" in " ".join(result.problems)
+
+
+@pytestmark_openssl
+@pytest.mark.parametrize("sibling", [{"stamps": 5}, {"stamps": [{"x": 1}]}, {"bundle": 5}])
+def test_malformed_other_copy_is_refused_cleanly(tmp_path: Path, sibling: dict[str, Any]) -> None:
+    from pqdocket.cli import main
+    rec = stamped()
+    (tmp_path / "x.html").write_text(R.render_html(rec), encoding="utf-8")
+    (tmp_path / "x.json").write_text(json.dumps({**rec, **sibling}), encoding="utf-8")
+    assert main(["stamp", str(tmp_path / "x.html")]) == 2
+
+
+@pytestmark_openssl
+def test_unconfirmed_block_from_other_copy_not_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    from pqdocket.cli import main
+    pending = stamped()
+    forged = copy.deepcopy(pending)
+    proof, _ = _complete_proof(R.stamp_digest(pending))  # claims block 912095, made-up merkle root
+    _stamp(forged, "opentimestamps")["proof"] = base64.b64encode(proof).decode()
+    (tmp_path / "x.html").write_text(R.render_html(pending), encoding="utf-8")
+    (tmp_path / "x.json").write_text(json.dumps(forged), encoding="utf-8")
+    monkeypatch.setattr(R.ots, "default_headers", lambda: _real_header)
+    monkeypatch.setattr(R.ots, "http", lambda *a, **k: (404, b""))  # calendars: not yet
+    assert main(["stamp", str(tmp_path / "x.html")]) == 0
+    assert "not taken" in capsys.readouterr().out
+    saved = json.loads((tmp_path / "x.json").read_text())
+    _, tree = ots.parse_file(base64.b64decode(_stamp(saved, "opentimestamps")["proof"]))
+    assert not any(a.kind == "bitcoin" for a, _ in ots.attestations(tree))

@@ -8,3 +8,4 @@
 - Browser test crashed only in Firefox -> wait_for_function uses eval, blocked by the page CSP once a poll was needed -> wait on a CSS selector instead.
 - Page said 'both signatures valid' with Ed25519 unchecked -> status counted passes, and a new stamp check made the count -> require named checks, never counts.
 - openssl ts accepted BER, trailing bytes, CRLs, unsigned attrs that the page refused -> strict DER walk in Python before openssl; read genTime/accuracy from the signed TSTInfo, not openssl's text.
+- FreeTSA rotates its TSA certificate rarely; tokens may carry only pinned certs (TSA 32e841a9..., root a6379e7c...). If FreeTSA changes certificate, stamping fails closed: add the new cert's SHA-256 to tsa.ALLOWED_CERTS and verify.js ALLOWED_CERTS together.

@@ -95,6 +95,10 @@ def cases(keys: Path, other: Path) -> dict[str, tuple[dict[str, Any], str, bool]
     trailing = copy.deepcopy(done)
     trailing["stamps"][0]["token"] = base64.b64encode(base64.b64decode(done["stamps"][0]["token"]) + b"\0\0").decode()
     out["FreeTSA token, trailing bytes"] = (trailing, "bad", False)
+    extra = copy.deepcopy(done)
+    extra["stamps"][0]["token"] = base64.b64encode(
+        with_extra_cert(base64.b64decode(done["stamps"][0]["token"]), (fix / "keys" / "ec-cert.der").read_bytes())).decode()
+    out["FreeTSA token, extra certificate"] = (extra, "bad", False)
     elsewhere = copy.deepcopy(done)
     elsewhere["stamps"][1]["proof"] = base64.b64encode((fix / "ots" / "merkle2.txt.ots").read_bytes()).decode()
     out["Bitcoin proof of something else"] = (elsewhere, "bad", False)
@@ -102,6 +106,30 @@ def cases(keys: Path, other: Path) -> dict[str, tuple[dict[str, Any], str, bool]
     moved["stamps"] = copy.deepcopy(done["stamps"])
     out["stamps moved to another record"] = (moved, "bad", False)
     return out
+
+
+def with_extra_cert(token: bytes, cert: bytes) -> bytes:
+    """The token with one more certificate in its (unsigned) certificate list."""
+    from pqdocket import tsa
+
+    def enc(tag: int, body: bytes) -> bytes:
+        n = len(body)
+        if n < 0x80:
+            return bytes([tag, n]) + body
+        size = (n.bit_length() + 7) // 8
+        return bytes([tag, 0x80 | size]) + n.to_bytes(size, "big") + body
+
+    def start(t: tuple[int, int, int]) -> int:
+        n = t[2] - t[1]
+        return t[1] - (2 if n < 0x80 else 2 + (n.bit_length() + 7) // 8)
+
+    _, s, e = tsa._tlv(token, 0, len(token))
+    ci = tsa._kids(token, s, e)
+    w = tsa._kids(token, ci[1][1], ci[1][2])[0]
+    sd = tsa._kids(token, w[1], w[2])
+    raw = [token[start(t):t[2]] for t in sd]
+    raw[3] = enc(0xA0, token[sd[3][1]:sd[3][2]] + cert)
+    return enc(0x30, token[start(ci[0]):ci[0][2]] + enc(0xA0, enc(0x30, b"".join(raw))))
 
 
 def sign_raw(data: bytes, keys: Path) -> dict[str, Any]:

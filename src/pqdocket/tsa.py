@@ -33,6 +33,13 @@ FREETSA_ROOT_SHA256 = "a6379e7cecc05faa3cbf076013d745e327bbbaa38c0b9af22469d4701
 MAX_TOKEN = 64 * 1024
 # No pqdocket record can be older than this; an older time would mean a retired or leaked key.
 MIN_TIME = datetime(2025, 1, 1, tzinfo=UTC)
+# The only certificates a token may carry: FreeTSA's time-stamping certificate (valid 2026-2040)
+# and its root, by SHA-256 of their DER. Pinned in the page too, so both refuse the same tokens.
+ALLOWED_CERTS = {
+    "32e841a95cc1164101ffde41298ef2fc75c1c4372ef095e88a6bbd47dfb191fc",  # FreeTSA TSA, P-384
+    FREETSA_ROOT_SHA256,
+}
+MAX_ACCURACY = 3600.0  # seconds; a real authority states well under a second
 OID_SIGNED_DATA = "1.2.840.113549.1.7.2"
 OID_TST_INFO = "1.2.840.113549.1.9.16.1.4"
 OID_SHA256 = "2.16.840.1.101.3.4.2.1"
@@ -41,6 +48,12 @@ GEN_TIME = re.compile(r"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d*[1-9
 
 class TSAError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class Times:
+    gen: datetime    # genTime, whole seconds (fraction dropped)
+    bound: datetime  # genTime + fraction + accuracy, rounded up: what "existed by" reports
 
 
 @dataclass(frozen=True)
@@ -111,8 +124,22 @@ def _int(data: bytes, s: int, e: int) -> int:
     return int.from_bytes(data[s:e], "big", signed=True)
 
 
-def inspect(token: bytes) -> datetime:
-    """Check the token's form and return the latest time it vouches for (genTime + accuracy)."""
+def _elem_start(t: tuple[int, int, int]) -> int:
+    length = t[2] - t[1]
+    return t[1] - (2 if length < 0x80 else 2 + (length.bit_length() + 7) // 8)
+
+
+def inspect(token: bytes) -> Times:
+    """Check the token's form and return its time and the latest time it vouches for."""
+    try:
+        return _inspect(token)
+    except (OverflowError, ValueError) as exc:
+        if isinstance(exc, TSAError):
+            raise
+        raise TSAError("the token's time or accuracy is not valid") from exc
+
+
+def _inspect(token: bytes) -> Times:
     if len(token) > MAX_TOKEN:
         raise TSAError("token too large")
     tag, s, e = _tlv(token, 0, len(token))
@@ -130,6 +157,10 @@ def inspect(token: bytes) -> datetime:
     if tags[:3] != [0x02, 0x31, 0x30] or tags[-1] != 0x31 or any(t == 0xA1 for t in tags) or \
             tags[3:-1] not in ([], [0xA0]):
         raise TSAError("unexpected parts in the token (CRLs or unknown fields)")
+    for part in sd[3:-1]:  # [0] certificates: only the pinned FreeTSA ones
+        for cert in _kids(token, part[1], part[2]):
+            if hashlib.sha256(token[_elem_start(cert):cert[2]]).hexdigest() not in ALLOWED_CERTS:
+                raise TSAError("the token carries a certificate that is not FreeTSA's")
     signers = _kids(token, sd[-1][1], sd[-1][2])
     if len(signers) != 1:
         raise TSAError("the token must have exactly one signer")
@@ -164,11 +195,12 @@ def inspect(token: bytes) -> datetime:
     slack = float(f"0.{frac}") if frac else 0.0
     if len(f) > 5 and f[5][0] == 0x30:  # accuracy: seconds, [0] millis, [1] micros
         for at, a_s, a_e in _kids(info, f[5][1], f[5][2]):
-            value = _int(info, a_s, a_e)
-            if value < 0:
+            if a_e - a_s > 4 or a_e == a_s or info[a_s] & 0x80:
                 raise TSAError("the token's accuracy is not valid")
-            slack += {0x02: 1.0, 0x80: 0.001, 0x81: 0.000001}.get(at, 0.0) * value
-    return when + timedelta(seconds=math.ceil(slack))
+            slack += {0x02: 1.0, 0x80: 0.001, 0x81: 0.000001}.get(at, 0.0) * _int(info, a_s, a_e)
+    if slack > MAX_ACCURACY:
+        raise TSAError("the token's accuracy is too loose to date anything")
+    return Times(when, when + timedelta(seconds=math.ceil(slack)))
 
 
 # ---------------------------------------------------------------- openssl
@@ -200,10 +232,10 @@ def verify(exe: str, token: bytes, digest: bytes) -> datetime:
     """The latest time FreeTSA vouches `digest` existed by. Raises TSAError if the token isn't good."""
     if len(digest) != 32:
         raise TSAError("wrong hash size")
-    bound = inspect(token)
-    if bound < MIN_TIME:
-        raise TSAError(f"the token's time ({bound:%Y-%m-%d}) is before 2025, which no pqdocket record can be")
-    gen = bound.timestamp()  # checking the chain at (or just after) genTime: within the cert's life
+    times = inspect(token)
+    if times.gen < MIN_TIME:
+        raise TSAError(f"the token's time ({times.gen:%Y-%m-%d}) is before 2025, which no pqdocket record can be")
+    gen = times.gen.timestamp()  # the chain is checked at genTime, as the page does
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         (tmp / "token.der").write_bytes(token)
@@ -212,7 +244,7 @@ def verify(exe: str, token: bytes, digest: bytes) -> datetime:
                           "-CAfile", str(tmp / "root.pem"), "-attime", str(int(gen))], tmp)
     if done.returncode != 0 or "Verification: OK" not in done.stdout:
         raise TSAError("the FreeTSA token does not verify for this record")
-    return bound
+    return times.bound
 
 
 def stamp(exe: str, digest: bytes) -> Stamped:
