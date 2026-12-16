@@ -81,6 +81,23 @@ def cases(keys: Path, other: Path) -> dict[str, tuple[dict[str, Any], str, bool]
     typed = copy.deepcopy(good)
     typed["version"] = True
     out["version true"] = (typed, "bad", False)
+    # Time stamps: real records stamped by FreeTSA and OpenTimestamps on 2026-12-15.
+    fix = ROOT / "tests" / "fixtures"
+    pending = json.loads((fix / "records" / "stamped.json").read_text())
+    done = json.loads((fix / "records" / "stamped-bitcoin.json").read_text())
+    out["stamped, Bitcoin pending"] = (pending, "ok", True)
+    out["stamped, Bitcoin block"] = (done, "ok", True)
+    flipped = copy.deepcopy(done)
+    tok = bytearray(base64.b64decode(flipped["stamps"][0]["token"]))
+    tok[-300] ^= 1
+    flipped["stamps"][0]["token"] = base64.b64encode(bytes(tok)).decode()
+    out["changed FreeTSA token"] = (flipped, "bad", False)
+    elsewhere = copy.deepcopy(done)
+    elsewhere["stamps"][1]["proof"] = base64.b64encode((fix / "ots" / "merkle2.txt.ots").read_bytes()).decode()
+    out["Bitcoin proof of something else"] = (elsewhere, "bad", False)
+    moved = copy.deepcopy(good)
+    moved["stamps"] = copy.deepcopy(done["stamps"])
+    out["stamps moved to another record"] = (moved, "bad", False)
     return out
 
 
@@ -130,8 +147,8 @@ def main() -> int:
                     dialogs: list[str] = []
                     page.on("dialog", lambda d, dialogs=dialogs: (dialogs.append(d.message), d.dismiss()))
                     page.goto(path.as_uri())
-                    page.wait_for_function("!document.getElementById('status').classList.contains('checking')",
-                                           timeout=20000)
+                    # A selector wait, not wait_for_function: the page's CSP forbids eval (Firefox enforces it).
+                    page.wait_for_selector("#status:not(.checking)", state="attached", timeout=20000)
                     status = page.eval_on_selector("#status", "e => e.className.replace('status ', '')")
                     marks = page.eval_on_selector_all(".checks .mark", "els => els.map(e => e.textContent)")
                     page.fill("#expected", expected_id)

@@ -4,3 +4,5 @@
 - Scan took 70 s on a file of 20k '-----BEGIN' lines -> backreferenced DOTALL regex re-searched for END from every BEGIN -> one linear line-by-line PEM pass, plus a timing test.
 - CLI said a forged page was Valid -> verify regex-extracted the first record/checker tag (even inside <!-- -->) and judged the JSON, not the page -> .html must equal render_html(record) exactly; decide file kind by extension, never content.
 - Trivial Ed25519 'signature' verified -> OpenSSL and Chromium accept small-order public keys -> refuse the 8 small-order encodings and y >= p before verifying.
+- Python HTTPS hung for minutes on the VPS while curl took 0.5 s -> broken IPv6 route; urllib tries every AAAA address with the full timeout -> own connect: alternate IPv4/IPv6, 3 s per address, overall deadline.
+- Browser test crashed only in Firefox -> wait_for_function uses eval, blocked by the page CSP once a poll was needed -> wait on a CSS selector instead.

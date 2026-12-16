@@ -76,7 +76,7 @@
   const check = (name, state, detail) => {
     results.push(state);
     const li = el("li");
-    li.append(el("span", "mark " + state, { pass: "Pass", fail: "Fail", skip: "Not run" }[state]));
+    li.append(el("span", "mark " + state, { pass: "Pass", fail: "Fail", skip: "Not run", info: "Note" }[state]));
     const body = el("div");
     body.append(el("h3", "", name), el("div", "detail", detail));
     li.append(body);
@@ -140,8 +140,16 @@
       check("Format", "fail", "not a well-formed version 1 pqdocket record");
       return finish();
     }
-    if (!Array.isArray(record.stamps) || record.stamps.length) {
-      check("Format", "fail", "carries time stamps, which this page can't check");
+    const STAMP_FIELDS = { rfc3161: ["type", "authority", "token"], opentimestamps: ["type", "proof"] };
+    const kinds = new Set();
+    const stampsOk = Array.isArray(record.stamps) && record.stamps.length <= 2 && record.stamps.every((st) => {
+      const kind = st && st.type;
+      if (!Object.hasOwn(STAMP_FIELDS, kind) || kinds.has(kind) || !keysAre(st, STAMP_FIELDS[kind])) return false;
+      kinds.add(kind);
+      return Object.values(st).every((v) => typeof v === "string") && (kind !== "rfc3161" || st.authority === "freetsa.org");
+    });
+    if (!stampsOk) {
+      check("Format", "fail", "the time stamps are not in the expected form");
       return finish();
     }
     let data, keys = {}, sigs = {};
@@ -208,7 +216,11 @@
     } catch {
       check("ML-DSA-65 signature", "fail", "does not verify");
     }
-    check("Outside time stamps", "skip", "none: the signing time is the signer's own statement");
+    if (!record.stamps.length) {
+      check("Outside time stamps", "skip", "none: the signing time is the signer's own statement");
+    } else {
+      await checkStamps(record, sigs, digest);
+    }
 
     const input = $("expected");
     const pin = () => {
@@ -229,13 +241,50 @@
     finish(groupId(kid));
   };
 
+  const existedBy = [];
+  const utc = (ms) => new Date(ms).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+  // The stamps cover the signed hash and both signatures (same text as pqdocket's stamp_digest).
+  const checkStamps = async (record, sigs, digest) => {
+    const text = `${digest}\n${hex(await sha256(sigs.ed25519))}\n${hex(await sha256(sigs.ml_dsa_65))}\n`;
+    const stamped = await sha256(enc.encode("pqdocket-stamp-v1\n" + text));
+    for (const st of record.stamps) {
+      if (st.type === "rfc3161") {
+        try {
+          const got = await pqdocketStamps.verifyToken(b64(st.token), stamped);
+          existedBy.push(got.time);
+          check("FreeTSA time stamp", "pass", `existed by ${utc(got.time)} (FreeTSA's signature is classical; the Bitcoin stamp outlasts it)`);
+        } catch (e) {
+          check("FreeTSA time stamp", "fail", String(e.message || e).replace(/^tsa: /, ""));
+        }
+        continue;
+      }
+      let parsed;
+      try {
+        parsed = await pqdocketStamps.parseFile(b64(st.proof));
+      } catch (e) {
+        check("Bitcoin time stamp", "fail", "the proof can't be read");
+        continue;
+      }
+      if (!same(parsed.digest, stamped)) {
+        check("Bitcoin time stamp", "fail", "the proof is for something else, not this record");
+        continue;
+      }
+      const atts = pqdocketStamps.attestations(parsed.node);
+      const heights = atts.filter((a) => a.kind === "bitcoin").map((a) => a.height).sort((x, y) => x - y);
+      check("Bitcoin time stamp", "info", heights.length
+        ? `anchored in Bitcoin block ${heights[0]} by its proof; a page can't fetch Bitcoin, so check it with pqdocket verify --online`
+        : "waiting to be put in a Bitcoin block; the signer completes it later with pqdocket stamp");
+    }
+  };
+
   const finish = (kid) => {
     if (results.includes("fail")) {
       const warn = el("p", "untrusted", "These verdicts failed the checks above. Don't rely on them.");
       $("verdicts").before(warn);
       setStatus("bad", "Don't trust this record", "It was changed after signing, or the signatures are not genuine. See the failed checks below.");
     } else if (results.filter((r) => r === "pass").length >= 6) {
-      setStatus("ok", "Unchanged since signing", `Both signatures (Ed25519 and post-quantum ML-DSA-65) are valid for signer key ${kid}. Check that key ID with the operator.`);
+      const when = existedBy.length ? ` FreeTSA vouches it existed by ${utc(Math.min(...existedBy))}.` : "";
+      setStatus("ok", "Unchanged since signing", `Both signatures (Ed25519 and post-quantum ML-DSA-65) are valid for signer key ${kid}.${when} Check that key ID with the operator.`);
     } else {
       setStatus("warn", "Couldn't fully check this record here", "Some checks can't run in this browser. Run pqdocket verify on this file instead.");
     }

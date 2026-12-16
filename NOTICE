@@ -6,3 +6,6 @@ Documentation and the standards registry are licensed under CC BY 4.0 (see LICEN
 
 Record pages bundle noble ML-DSA code (@noble/post-quantum 0.7.1, @noble/hashes 2.4.0,
 @noble/curves 2.4.0), Copyright (c) Paul Miller, MIT License (see vendor/noble/*/LICENSE).
+
+Record pages and pqdocket/ots.py include or port PWX's time-stamp code (lib/pwx-asn1.mjs,
+lib/pwx-tsa.mjs, lib/pwx-ots.mjs; Copyright 2026 Valentyn Rukhaylo, Apache-2.0; see vendor/pwx).

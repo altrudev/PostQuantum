@@ -2,7 +2,7 @@
 Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
 
 ## Now
-0.4.0 merged to main (PR #11, not yet released). R4 signing built on branch altru/r4-signed-records -> 0.5.0: keygen, check --sign, sign, verify, self-checking HTML record. Outside time stamps (F2) are the next R4 slice.
+R4 signing merged (PR #12, 0.5.0, unreleased). Time stamps (F2) built on branch altru/r4-stamps -> 0.6.0, PR open, not yet independently reviewed.
 
 ## Last session (2026-12-15)
 - Val picked R4 approach A: hybrid Ed25519 + ML-DSA-65, both must verify.
@@ -18,8 +18,15 @@ Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
   - Re-review: all earlier findings fixed; new MEDIUM (a saved record counted as PQC-signing evidence in later scans) fixed by excluding only strictly well-formed records (exact shape / exact page), named in limits; JS now refuses lone surrogates, >64-level nesting and non-verdict bundles like Python; pages compared without newline translation.
   - keygen in a private temp folder + rename, refuses shared folders; write_record never replaces non-record files; empty --key-id refused.
 
+## Time stamps (2026-12-15/16)
+- pqdocket/tsa.py: FreeTSA via `openssl ts` (query, verify with -queryfile, token_out; later -verify -digest -token_in -CAfile pinned root -attime genTime, default trust store emptied via SSL_CERT_DIR/FILE).
+- pqdocket/ots.py: Python port of PWX lib/pwx-ots.mjs (parse/serialize/merge/upgrade/check_header/quorum/confirm); net.py: https only, no redirects, caps, short per-address connect (VPS IPv6 is broken: plain urllib hung for minutes).
+- Stamps cover SHA-256("pqdocket-stamp-v1\n" + bundle hash + sig hashes), sit outside the signed bundle; `pqdocket stamp` adds/completes them without a key. A failing stamp invalidates the record; pending/unchecked Bitcoin is a note.
+- Page: scripts/bundle_js.py (renamed from bundle_noble.py) also bundles vendor/pwx (asn1, tsa, ots; hashes in vendor/pwx/PROVENANCE.json) -> web/stamps.js; page verifies FreeTSA in-browser, shows the Bitcoin block claimed.
+- Real end-to-end: record stamped 19:27 UTC, Bitcoin-complete in block 980319, verified online (2 explorers) and in all 3 browsers; both kept as fixtures.
+
 ## Next
-1. Val merges PR #12 (review + re-review done, all findings fixed).
+1. Independent review of the stamps PR (ask Val), then merge.
 2. F2 stamps: FreeTSA + OpenTimestamps, opt-in --stamp, reuse PWX spike/lib/pwx-tsa.mjs / pwx-ots.mjs.
 3. Release 0.5.0 with scripts/release.sh --publish when Val says; then sign releases with the same scheme.
 
