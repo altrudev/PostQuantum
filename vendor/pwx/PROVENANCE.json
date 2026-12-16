@@ -1,0 +1,10 @@
+{
+ "description": "Copied unchanged from altrudev/PWX spike/lib (Apache-2.0, same author). Used only inside offline record pages to check time stamps.",
+ "source": "https://github.com/altrudev/PWX",
+ "commit": "6b6c57880196f5cf99fdd8596fc890c404767784",
+ "files": {
+  "pwx-asn1.mjs": "b5226edb317448914ee5fbaecb626265a641d3eeec44843d47c0c2c67a012916",
+  "pwx-tsa.mjs": "8f76b7e783102f62f1177290a249091c66e8be60b8f1247171a1da7c1d2016b6",
+  "pwx-ots.mjs": "3296d9b6acd7a916e681b1db74b5c0121d355af30fff6abeba3646f1fcc091ac"
+ }
+}

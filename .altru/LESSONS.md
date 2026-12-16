@@ -4,3 +4,8 @@
 - Scan took 70 s on a file of 20k '-----BEGIN' lines -> backreferenced DOTALL regex re-searched for END from every BEGIN -> one linear line-by-line PEM pass, plus a timing test.
 - CLI said a forged page was Valid -> verify regex-extracted the first record/checker tag (even inside <!-- -->) and judged the JSON, not the page -> .html must equal render_html(record) exactly; decide file kind by extension, never content.
 - Trivial Ed25519 'signature' verified -> OpenSSL and Chromium accept small-order public keys -> refuse the 8 small-order encodings and y >= p before verifying.
+- Python HTTPS hung for minutes on the VPS while curl took 0.5 s -> broken IPv6 route; urllib tries every AAAA address with the full timeout -> own connect: alternate IPv4/IPv6, 3 s per address, overall deadline.
+- Browser test crashed only in Firefox -> wait_for_function uses eval, blocked by the page CSP once a poll was needed -> wait on a CSS selector instead.
+- Page said 'both signatures valid' with Ed25519 unchecked -> status counted passes, and a new stamp check made the count -> require named checks, never counts.
+- openssl ts accepted BER, trailing bytes, CRLs, unsigned attrs that the page refused -> strict DER walk in Python before openssl; read genTime/accuracy from the signed TSTInfo, not openssl's text.
+- FreeTSA rotates its TSA certificate rarely; tokens may carry only pinned certs (TSA 32e841a9..., root a6379e7c...). If FreeTSA changes certificate, stamping fails closed: add the new cert's SHA-256 to tsa.ALLOWED_CERTS and verify.js ALLOWED_CERTS together.

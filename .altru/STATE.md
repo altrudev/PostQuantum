@@ -2,7 +2,7 @@
 Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
 
 ## Now
-0.4.0 merged to main (PR #11, not yet released). R4 signing built on branch altru/r4-signed-records -> 0.5.0: keygen, check --sign, sign, verify, self-checking HTML record. Outside time stamps (F2) are the next R4 slice.
+R4 signing merged (PR #12, 0.5.0, unreleased). Time stamps (F2) built on branch altru/r4-stamps -> 0.6.0, PR open, not yet independently reviewed.
 
 ## Last session (2026-12-15)
 - Val picked R4 approach A: hybrid Ed25519 + ML-DSA-65, both must verify.
@@ -18,8 +18,19 @@ Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
   - Re-review: all earlier findings fixed; new MEDIUM (a saved record counted as PQC-signing evidence in later scans) fixed by excluding only strictly well-formed records (exact shape / exact page), named in limits; JS now refuses lone surrogates, >64-level nesting and non-verdict bundles like Python; pages compared without newline translation.
   - keygen in a private temp folder + rename, refuses shared folders; write_record never replaces non-record files; empty --key-id refused.
 
+## Time stamps (2026-12-15/16)
+- pqdocket/tsa.py: FreeTSA via `openssl ts` (query, verify with -queryfile, token_out; later -verify -digest -token_in -CAfile pinned root -attime genTime, default trust store emptied via SSL_CERT_DIR/FILE).
+- pqdocket/ots.py: Python port of PWX lib/pwx-ots.mjs (parse/serialize/merge/upgrade/check_header/quorum/confirm); net.py: https only, no redirects, caps, short per-address connect (VPS IPv6 is broken: plain urllib hung for minutes).
+- Stamps cover SHA-256("pqdocket-stamp-v1\n" + bundle hash + sig hashes), sit outside the signed bundle; `pqdocket stamp` adds/completes them without a key. A failing stamp invalidates the record; pending/unchecked Bitcoin is a note.
+- Page: scripts/bundle_js.py (renamed from bundle_noble.py) also bundles vendor/pwx (asn1, tsa, ots; hashes in vendor/pwx/PROVENANCE.json) -> web/stamps.js; page verifies FreeTSA in-browser, shows the Bitcoin block claimed.
+- Independent review: 1 HIGH (page went green with Ed25519 unchecked because a FreeTSA pass was counted instead), 5 MEDIUM (openssl lenient vs page strict on tokens; no overall network deadline; TypeError on odd stamp types; calendar upgrades kept unchecked + >4-block proofs read as 'outage'; time wording overclaimed), LOWs (no time floor, misleading notes, sibling .json overwritten, openssl env, docs). All fixed with tests; page green now requires the six named checks.
+- Re-check: H1/M1 fixed; fixed M2 rest (whole request incl. headers/TLS under one deadline, sockets closed, daemon DNS thread), N1 absurd accuracy crash (cap 1 h, overflow -> TSAError), N2 CLI stricter than page (tokens may carry only the pinned FreeTSA TSA cert 32e841a9... and root, both sides), N3/N4 sibling merge (shape-checked; Bitcoin parts taken only when confirmed), -attime at genTime, .htm. Unit tests can't reach the network (autouse fixture).
+- Final pass: all fixed; new D1 (repeated certificate valid in CLI, refused on page) fixed both sides; D2 timed-out TLS sockets now shut down; D3 pin trade-off documented in VERIFY.md.
+- Real end-to-end: record stamped 19:27 UTC, Bitcoin-complete in block 980319, verified online (2 explorers) and in all 3 browsers; both kept as fixtures.
+
 ## Next
-1. Val merges PR #12 (review + re-review done, all findings fixed).
+1. Val merges PR #13 (review, re-check and final pass done; all findings fixed).
+2. Release v0.6.0 with scripts/release.sh --publish when Val says.
 2. F2 stamps: FreeTSA + OpenTimestamps, opt-in --stamp, reuse PWX spike/lib/pwx-tsa.mjs / pwx-ots.mjs.
 3. Release 0.5.0 with scripts/release.sh --publish when Val says; then sign releases with the same scheme.
 

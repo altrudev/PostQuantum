@@ -27,7 +27,7 @@ h3 { font-size: 1rem; margin: 0 0 .25rem; }
   border-top: 1px solid var(--line); }
 .checks li:first-child { border-top: 0; }
 .mark { font-weight: 700; font-size: .875rem; }
-.mark.pass { color: var(--ok); } .mark.fail { color: var(--bad); } .mark.skip { color: var(--warn); }
+.mark.pass { color: var(--ok); } .mark.fail { color: var(--bad); } .mark.skip { color: var(--warn); } .mark.info { color: var(--muted); }
 .detail { color: var(--muted); overflow-wrap: anywhere; }
 .pin { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .pin label { display: block; font-weight: 600; margin-bottom: .35rem; }

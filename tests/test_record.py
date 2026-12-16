@@ -194,7 +194,10 @@ def test_weak_ed25519_keys_refused(good: dict[str, Any], point: bytes) -> None:
 def test_stamps_and_extra_fields_refused(good: dict[str, Any]) -> None:
     stamped = copy.deepcopy(good)
     stamped["stamps"] = [{"tsa": "https://freetsa.org", "time": "2024-01-01T00:00:00Z", "token": "AAAA"}]
-    assert "cannot check yet" in R.verify(stamped).problems[0]
+    assert "time stamp" in R.verify(stamped).problems[0]
+    fake = copy.deepcopy(good)
+    fake["stamps"] = [{"type": "rfc3161", "authority": "freetsa.org", "token": "AAAA"}]
+    assert not R.verify(fake).ok
     noted = copy.deepcopy(good)
     noted["note"] = "<!--<script>"
     assert not R.verify(noted).ok
@@ -244,6 +247,9 @@ def test_record_never_overwrites_other_files(tmp_path: Path, good: dict[str, Any
     assert (tmp_path / "package.json").read_text() == '{"name": "app"}'
     R.write_record(good, tmp_path / "rec.html")
     R.write_record(good, tmp_path / "rec.html")  # replacing an earlier record is fine
+    older = (tmp_path / "rec.html").read_text().replace("made with pqdocket", "made with old pqdocket")
+    (tmp_path / "rec.html").write_text(older)
+    R.write_record(good, tmp_path / "rec.html")  # so is a page made by another version
 
 
 def test_keygen_failure_leaves_nothing(tmp_path: Path) -> None:
@@ -329,6 +335,22 @@ def test_openssl_only_recipe_in_docs(tmp_path: Path, good: dict[str, Any]) -> No
 
 
 def test_noble_bundle_matches_audited_sources() -> None:
-    done = subprocess.run(["python3", str(ROOT / "scripts" / "bundle_noble.py"), "--check"],
+    done = subprocess.run(["python3", str(ROOT / "scripts" / "bundle_js.py"), "--check"],
                           capture_output=True, text=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr
+
+
+def test_openssl_only_recipe_with_time_stamps(tmp_path: Path) -> None:
+    rec = (ROOT / "tests" / "fixtures" / "records" / "stamped-bitcoin.json").read_text()
+    (tmp_path / "pqdocket-record.json").write_text(rec, encoding="utf-8")
+    doc = (ROOT / "docs" / "VERIFY.md").read_text()
+    recipe = re.search(r"## 3\. OpenSSL only.*?```bash\n(.*?)```", doc, re.DOTALL)
+    ts = re.search(r"### Time stamps.*?```bash\n(.*?)```", doc, re.DOTALL)
+    assert recipe and ts
+    (tmp_path / "cacert.pem").write_text((ROOT / "src" / "pqdocket" / "data" / "freetsa-root.pem").read_text())
+    done = subprocess.run(["bash", "-c", recipe.group(1) + "\n" + ts.group(1)], cwd=tmp_path, capture_output=True,
+                          text=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.count("Signature Verified Successfully") == 2
+    assert "Verification: OK" in done.stdout and "Time stamp: Dec 15 19:27:36" in done.stdout
+    assert (tmp_path / "record.ots").exists()

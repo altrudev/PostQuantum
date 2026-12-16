@@ -81,7 +81,61 @@ def cases(keys: Path, other: Path) -> dict[str, tuple[dict[str, Any], str, bool]
     typed = copy.deepcopy(good)
     typed["version"] = True
     out["version true"] = (typed, "bad", False)
+    # Time stamps: real records stamped by FreeTSA and OpenTimestamps on 2026-12-15.
+    fix = ROOT / "tests" / "fixtures"
+    pending = json.loads((fix / "records" / "stamped.json").read_text())
+    done = json.loads((fix / "records" / "stamped-bitcoin.json").read_text())
+    out["stamped, Bitcoin pending"] = (pending, "ok", True)
+    out["stamped, Bitcoin block"] = (done, "ok", True)
+    flipped = copy.deepcopy(done)
+    tok = bytearray(base64.b64decode(flipped["stamps"][0]["token"]))
+    tok[-300] ^= 1
+    flipped["stamps"][0]["token"] = base64.b64encode(bytes(tok)).decode()
+    out["changed FreeTSA token"] = (flipped, "bad", False)
+    trailing = copy.deepcopy(done)
+    trailing["stamps"][0]["token"] = base64.b64encode(base64.b64decode(done["stamps"][0]["token"]) + b"\0\0").decode()
+    out["FreeTSA token, trailing bytes"] = (trailing, "bad", False)
+    extra = copy.deepcopy(done)
+    extra["stamps"][0]["token"] = base64.b64encode(
+        with_extra_cert(base64.b64decode(done["stamps"][0]["token"]), (fix / "keys" / "ec-cert.der").read_bytes())).decode()
+    out["FreeTSA token, extra certificate"] = (extra, "bad", False)
+    twice = copy.deepcopy(done)
+    tok = base64.b64decode(done["stamps"][0]["token"])
+    root = (ROOT / "src" / "pqdocket" / "data" / "freetsa-root.pem").read_text()
+    root_der = base64.b64decode("".join(root.strip().splitlines()[1:-1]))
+    twice["stamps"][0]["token"] = base64.b64encode(with_extra_cert(tok, root_der)).decode()
+    out["FreeTSA token, root twice"] = (twice, "bad", False)
+    elsewhere = copy.deepcopy(done)
+    elsewhere["stamps"][1]["proof"] = base64.b64encode((fix / "ots" / "merkle2.txt.ots").read_bytes()).decode()
+    out["Bitcoin proof of something else"] = (elsewhere, "bad", False)
+    moved = copy.deepcopy(good)
+    moved["stamps"] = copy.deepcopy(done["stamps"])
+    out["stamps moved to another record"] = (moved, "bad", False)
     return out
+
+
+def with_extra_cert(token: bytes, cert: bytes) -> bytes:
+    """The token with one more certificate in its (unsigned) certificate list."""
+    from pqdocket import tsa
+
+    def enc(tag: int, body: bytes) -> bytes:
+        n = len(body)
+        if n < 0x80:
+            return bytes([tag, n]) + body
+        size = (n.bit_length() + 7) // 8
+        return bytes([tag, 0x80 | size]) + n.to_bytes(size, "big") + body
+
+    def start(t: tuple[int, int, int]) -> int:
+        n = t[2] - t[1]
+        return t[1] - (2 if n < 0x80 else 2 + (n.bit_length() + 7) // 8)
+
+    _, s, e = tsa._tlv(token, 0, len(token))
+    ci = tsa._kids(token, s, e)
+    w = tsa._kids(token, ci[1][1], ci[1][2])[0]
+    sd = tsa._kids(token, w[1], w[2])
+    raw = [token[start(t):t[2]] for t in sd]
+    raw[3] = enc(0xA0, token[sd[3][1]:sd[3][2]] + cert)
+    return enc(0x30, token[start(ci[0]):ci[0][2]] + enc(0xA0, enc(0x30, b"".join(raw))))
 
 
 def sign_raw(data: bytes, keys: Path) -> dict[str, Any]:
@@ -130,8 +184,8 @@ def main() -> int:
                     dialogs: list[str] = []
                     page.on("dialog", lambda d, dialogs=dialogs: (dialogs.append(d.message), d.dismiss()))
                     page.goto(path.as_uri())
-                    page.wait_for_function("!document.getElementById('status').classList.contains('checking')",
-                                           timeout=20000)
+                    # A selector wait, not wait_for_function: the page's CSP forbids eval (Firefox enforces it).
+                    page.wait_for_selector("#status:not(.checking)", state="attached", timeout=20000)
                     status = page.eval_on_selector("#status", "e => e.className.replace('status ', '')")
                     marks = page.eval_on_selector_all(".checks .mark", "els => els.map(e => e.textContent)")
                     page.fill("#expected", expected_id)
@@ -150,6 +204,24 @@ def main() -> int:
                           + (f" errors={errors}" if errors else "") + (f" dialogs={dialogs}" if dialogs else ""))
                     failures += not ok
                     page.close()
+                # Review finding: a passing time stamp must never stand in for an Ed25519 check the
+                # browser couldn't run. Same records, with Ed25519 removed from Web Crypto.
+                ctx2 = browser.new_context(offline=True)
+                ctx2.add_init_script("""(() => { const s = crypto.subtle, imp = s.importKey.bind(s);
+                  s.importKey = (f, k, alg, ...r) => (alg && (alg.name || alg) === "Ed25519")
+                    ? Promise.reject(new DOMException("unsupported", "NotSupportedError")) : imp(f, k, alg, ...r); })();""")
+                for name in ("good", "stamped, Bitcoin pending", "stamped, Bitcoin block"):
+                    path, _ = pages[name]
+                    page = ctx2.new_page()
+                    page.goto(path.as_uri())
+                    page.wait_for_selector("#status:not(.checking)", state="attached", timeout=20000)
+                    status = page.eval_on_selector("#status", "e => e.className.replace('status ', '')")
+                    text = page.eval_on_selector("#checks", "e => e.innerText")
+                    ok = status == "warn" and ("19:27:38" in text or name == "good")
+                    print(f"{'ok  ' if ok else 'FAIL'} {engine.name:8} {'no Ed25519: ' + name:32} page={status}")
+                    failures += not ok
+                    page.close()
+                ctx2.close()
                 browser.close()
     print("browser check:", "all passed" if not failures else f"{failures} failed")
     return 1 if failures else 0

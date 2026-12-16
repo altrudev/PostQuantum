@@ -20,17 +20,21 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, ots, tsa
 from .models import utc_now
+from .net import NetError
 
 RECORD_FORMAT = "pqdocket-record"
 RECORD_VERSION = 1
 DOMAIN = b"pqdocket-record-v1\n"
+STAMP_DOMAIN = b"pqdocket-stamp-v1\n"
 KEY_DOMAIN = b"pqdocket-key-v1\n"
 # Fixed SubjectPublicKeyInfo prefixes: an Ed25519 or ML-DSA-65 public key is exactly this
 # prefix followed by the raw key, so a key of any other algorithm or size is refused outright.
@@ -71,10 +75,12 @@ def openssl() -> str:
     if not exe:
         raise RecordError("openssl not found; signing and verifying need OpenSSL 3.5 or later")
     try:
-        out = subprocess.run([exe, "list", "-signature-algorithms"], capture_output=True, text=True,
-                             timeout=30, check=True).stdout
-        version = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=30,
-                                 check=True).stdout.strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            env = tsa.clean_env(Path(tmp))
+            out = subprocess.run([exe, "list", "-signature-algorithms"], capture_output=True, text=True,
+                                 env=env, timeout=30, check=True).stdout
+            version = subprocess.run([exe, "version"], capture_output=True, text=True, env=env, timeout=30,
+                                     check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError) as exc:
         raise RecordError(f"could not run {exe}: {exc}") from exc
     if "ML-DSA-65" not in out:
@@ -84,7 +90,8 @@ def openssl() -> str:
 
 def _run(args: list[str], what: str) -> subprocess.CompletedProcess[bytes]:
     try:
-        return subprocess.run(args, capture_output=True, timeout=60, check=False)
+        with tempfile.TemporaryDirectory() as t:
+            return subprocess.run(args, capture_output=True, timeout=60, check=False, env=tsa.clean_env(Path(t)))
     except (OSError, subprocess.SubprocessError) as exc:
         raise RecordError(f"{what} failed: {exc}") from exc
 
@@ -276,6 +283,9 @@ class Verification:
     key_pinned: bool = False
     checks: list[tuple[str, bool, str]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    notes: list[tuple[str, str]] = field(default_factory=list)  # informational: never makes it invalid
+    existed_by: list[tuple[str, datetime]] = field(default_factory=list)
+    bitcoin: Bitcoin | None = None
     bundle: dict[str, Any] = field(default_factory=dict)
 
     def add(self, name: str, passed: bool, detail: str) -> None:
@@ -301,12 +311,37 @@ def _shape(record: Any) -> str | None:
         return "record fields must be text"
     if not HEX64.match(record["sha256"]) or not HEX64.match(signer["key_id"]):
         return "hash or key ID has the wrong form"
-    if record["stamps"] != []:
-        return "record carries time stamps, which this pqdocket cannot check yet"
+    return _stamps_shape(record["stamps"])
+
+
+STAMP_FIELDS = {"rfc3161": {"type", "authority", "token"}, "opentimestamps": {"type", "proof"}}
+
+
+def _stamps_shape(stamps: Any) -> str | None:
+    if not isinstance(stamps, list) or len(stamps) > len(STAMP_FIELDS):
+        return "stamps must be a list of at most one FreeTSA and one OpenTimestamps stamp"
+    seen = set()
+    for st in stamps:
+        kind = st.get("type") if isinstance(st, dict) else None
+        if not isinstance(kind, str) or kind not in STAMP_FIELDS or kind in seen or set(st) != STAMP_FIELDS[kind]:
+            return "a time stamp has an unknown type, unknown fields, or is repeated"
+        seen.add(kind)
+        if not all(isinstance(v, str) for v in st.values()):
+            return "time stamp fields must be text"
+        if kind == "rfc3161" and st["authority"] != "freetsa.org":
+            return "only FreeTSA time stamps are supported"
     return None
 
 
-def verify(record: dict[str, Any], expected_key_id: str | None = None) -> Verification:
+def stamp_digest(record: dict[str, Any]) -> bytes:
+    """What the time stamps cover: the signed hash and both signatures, so they date the signing."""
+    sig = {alg: hashlib.sha256(_b64(record["signatures"][alg], "signature")).hexdigest() for alg in SPKI_PREFIX}
+    text = f"{record['sha256']}\n{sig['ed25519']}\n{sig['ml_dsa_65']}\n".encode("ascii")
+    return hashlib.sha256(STAMP_DOMAIN + text).digest()
+
+
+def verify(record: dict[str, Any], expected_key_id: str | None = None, online: bool = False,
+           header_for: Callable[[int], ots.Header] | None = None) -> Verification:
     out = Verification()
     problem = _shape(record)
     if problem:
@@ -361,15 +396,178 @@ def verify(record: dict[str, Any], expected_key_id: str | None = None) -> Verifi
         match = normalize_key_id(expected_key_id) == kid
         out.add("Expected signer", match, "matches the key ID you gave" if match else
                 f"signed by {format_key_id(kid)}, not the key you expected")
+    if record["stamps"]:
+        _verify_stamps(out, record, exe, online, header_for)
     out.ok = not out.problems
     return out
+
+
+@dataclass(frozen=True)
+class Bitcoin:
+    height: int
+    mined: datetime  # the block's own time stamp: approximate (miners may set it off by an hour or two)
+
+
+def _verify_stamps(out: Verification, record: dict[str, Any], exe: str, online: bool,
+                   header_for: Callable[[int], ots.Header] | None) -> None:
+    digest = stamp_digest(record)
+    has_bitcoin = any(st["type"] == "opentimestamps" for st in record["stamps"])
+    for st in record["stamps"]:
+        if st["type"] == "rfc3161":
+            try:
+                when = tsa.verify(exe, _b64(st["token"], "FreeTSA token"), digest)
+                out.existed_by.append(("FreeTSA", when))
+                out.add("FreeTSA time stamp", True, f"existed by {when:%Y-%m-%d %H:%M:%S} UTC (FreeTSA's signature "
+                        "is classical" + ("; the Bitcoin stamp does not depend on it)" if has_bitcoin else ")"))
+            except (tsa.TSAError, RecordError) as exc:
+                out.add("FreeTSA time stamp", False, str(exc))
+            continue
+        try:
+            stamped, tree = ots.parse_file(_b64(st["proof"], "OpenTimestamps proof"))
+        except (ots.OTSError, RecordError) as exc:
+            out.add("Bitcoin time stamp", False, f"proof can't be read: {exc}")
+            continue
+        if stamped != digest:
+            out.add("Bitcoin time stamp", False, "the proof is for something else, not this record")
+            continue
+        found = ots.attestations(tree)
+        heights = sorted({a.height for a, _ in found if a.kind == "bitcoin"})
+        if not heights:
+            usable = sum(a.kind == "pending" and ots.allowed_calendar(a.uri) for a, _ in found)
+            out.notes.append(("Bitcoin time stamp",
+                              f"not in a Bitcoin block yet; {usable} known calendar(s) can complete it: run "
+                              "pqdocket stamp on this record later" if usable else
+                              "not in a Bitcoin block, and no known calendar can complete it"))
+            continue
+        if not online:
+            out.notes.append(("Bitcoin time stamp", (f"the proof claims Bitcoin block {heights[0]}; not checked here "
+                              "(run pqdocket verify --online)")))
+            continue
+        try:
+            header = ots.confirm(tree, header_for or ots.default_headers())
+            out.bitcoin = Bitcoin(header.height, datetime.fromtimestamp(header.time, UTC))
+            out.add("Bitcoin time stamp", True, (f"in Bitcoin block {header.height}, mined around "
+                    f"{out.bitcoin.mined:%Y-%m-%d %H:%M} UTC (block times are approximate); the header came "
+                    "from at least 2 public explorers that agreed"))
+        except ots.ProofError as exc:
+            out.add("Bitcoin time stamp", False, str(exc))
+        except (ots.OTSError, NetError) as exc:
+            out.notes.append(("Bitcoin time stamp", f"couldn't check against Bitcoin now: {exc}"))
+
+
+def merge_stamps(record: dict[str, Any], other: dict[str, Any],
+                 header_for: Callable[[int], ots.Header] | None = None) -> list[str]:
+    """Take stamps from another copy of the same signed record (e.g. the .json beside the .html).
+
+    A Bitcoin part from the other copy is taken only once its block header confirms it, as with
+    an answer from a calendar. Returns what happened."""
+    for name, rec in (("this record", record), ("the other copy", other)):
+        problem = _shape(rec)
+        if problem:
+            raise RecordError(f"{name} is not a well-formed record: {problem}")
+    if any(record[k] != other[k] for k in ("bundle", "sha256", "signer", "signatures")):
+        raise RecordError("the .html and .json copies hold different signed records; keep one and try again")
+    mine = {st["type"]: st for st in record["stamps"]}
+    said = []
+    for st in other["stamps"]:
+        kind = st["type"]
+        if kind == "rfc3161":
+            mine.setdefault(kind, st)
+            continue
+        try:
+            d2, t2 = ots.parse_file(_b64(st["proof"], "proof"))
+        except (ots.OTSError, RecordError):
+            said.append("Bitcoin: the other copy's proof can't be read; not taken")
+            continue
+        if d2 != stamp_digest(record):
+            said.append("Bitcoin: the other copy's proof is for something else; not taken")
+            continue
+        if any(a.kind == "bitcoin" for a, _ in ots.attestations(t2)):
+            try:
+                ots.confirm(t2, header_for or ots.default_headers())
+            except (ots.OTSError, NetError) as exc:
+                said.append(f"Bitcoin: the other copy's block wasn't confirmed ({exc}); not taken")
+                if kind in mine:
+                    continue
+                pending = _pending_only(t2)
+                if pending is None:
+                    continue
+                t2 = pending
+        if kind in mine:
+            _, t1 = ots.parse_file(_b64(mine[kind]["proof"], "proof"))
+            t2 = ots.merge(t1, t2)
+        mine[kind] = {"type": kind, "proof": base64.b64encode(ots.to_file(t2)).decode()}
+    record["stamps"] = [mine[k] for k in ("rfc3161", "opentimestamps") if k in mine]
+    return said
+
+
+def _pending_only(tree: ots.Node) -> ots.Node | None:
+    """The tree without its Bitcoin branches (keeps what calendars can still complete)."""
+    def strip(node: ots.Node) -> bool:
+        node.atts = [a for a in node.atts if a.kind != "bitcoin"]
+        node.ops = [(op, arg, child) for op, arg, child in node.ops if strip(child)]
+        return bool(node.atts or node.ops)
+    return tree if strip(tree) else None
+
+
+def add_stamps(record: dict[str, Any], freetsa: bool = True, bitcoin: bool = True,
+               header_for: Callable[[int], ots.Header] | None = None) -> list[str]:
+    """Add missing stamps and complete a waiting Bitcoin stamp, in place. Returns what happened.
+
+    Stamps sit outside the signed bundle (they date it), so adding them needs no key. A calendar's
+    Bitcoin answer is kept only after the block header confirms it, so a misbehaving calendar can't
+    make a valid record invalid."""
+    exe = openssl()
+    digest = stamp_digest(record)
+    stamps = {st["type"]: st for st in record["stamps"]}
+    said = []
+    if freetsa and "rfc3161" not in stamps:
+        try:
+            got = tsa.stamp(exe, digest)
+            stamps["rfc3161"] = {"type": "rfc3161", "authority": "freetsa.org",
+                                 "token": base64.b64encode(got.token).decode()}
+            said.append(f"FreeTSA: existed by {got.time:%Y-%m-%d %H:%M:%S} UTC")
+        except (tsa.TSAError, NetError) as exc:
+            said.append(f"FreeTSA: not stamped ({exc})")
+    if bitcoin:
+        if "opentimestamps" not in stamps:
+            try:
+                tree = ots.stamp(digest)
+                stamps["opentimestamps"] = {"type": "opentimestamps",
+                                            "proof": base64.b64encode(ots.to_file(tree)).decode()}
+                said.append("Bitcoin: sent to OpenTimestamps; complete it in a few hours with pqdocket stamp")
+            except (ots.OTSError, NetError) as exc:
+                said.append(f"Bitcoin: not stamped ({exc})")
+        else:
+            _, tree = ots.parse_file(_b64(stamps["opentimestamps"]["proof"], "OpenTimestamps proof"))
+            headers = header_for or ots.default_headers()
+            done = False
+            if any(a.kind == "bitcoin" for a, _ in ots.attestations(tree)):
+                try:
+                    block = ots.confirm(tree, headers)
+                    said.append(f"Bitcoin: already in block {block.height} (checked)")
+                    done = True
+                except ots.ProofError as exc:
+                    said.append(f"Bitcoin: the proof's block doesn't check out ({exc}); asking the calendars again")
+                except (ots.OTSError, NetError) as exc:
+                    said.append(f"Bitcoin: claims a block, couldn't check it now ({exc})")
+                    done = True
+            if not done:
+                kept, why = ots.upgrade(tree, headers)
+                if kept:
+                    stamps["opentimestamps"]["proof"] = base64.b64encode(ots.to_file(tree)).decode()
+                    said.append("Bitcoin: completed and checked against the block header")
+                else:
+                    said.append("Bitcoin: not completed yet" + (f" ({why})" if why else "; try again later"))
+    record["stamps"] = [stamps[k] for k in ("rfc3161", "opentimestamps") if k in stamps]
+    return said
 
 
 # ---------------------------------------------------------------- files
 
 def verifier_script() -> str:
     web = resources.files("pqdocket") / "web"
-    return (web / "noble-ml-dsa.js").read_text("utf-8") + "\n" + (web / "verify.js").read_text("utf-8")
+    return "\n".join((web / name).read_text("utf-8") for name in ("noble-ml-dsa.js", "stamps.js", "verify.js"))
 
 
 def _strict_json(text: str) -> Any:
@@ -464,13 +662,21 @@ def is_record_file(path: Path) -> bool:
         return False
 
 
+def _replaceable(path: Path) -> bool:
+    """A file pqdocket may overwrite: a record of the right shape (its page may be older)."""
+    try:
+        return _shape(load_record(path).record) is None
+    except (OSError, UnicodeDecodeError, RecordError):
+        return False
+
+
 def write_record(record: dict[str, Any], html_path: Path) -> Path:
     """Write the page and its .json copy. Never replaces a file that is not a pqdocket record."""
-    if html_path.suffix.lower() != ".html":
+    if html_path.suffix.lower() not in (".html", ".htm"):
         raise RecordError("the record name must end in .html (a .json copy is written next to it)")
     json_path = html_path.with_suffix(".json")
     for target in (html_path, json_path):
-        if (target.exists() or target.is_symlink()) and not is_record_file(target):
+        if (target.exists() or target.is_symlink()) and not _replaceable(target):
             raise RecordError(f"{target} exists and is not a pqdocket record; choose another --record name")
     html_path.parent.mkdir(parents=True, exist_ok=True)
     html_path.write_text(render_html(record), encoding="utf-8")

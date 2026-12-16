@@ -38,8 +38,8 @@ echo "== Self-scan, report checked against the schema"
 "$last/bin/pqdocket" scan . --output /tmp/pqdocket-self.json >/dev/null
 "$last/bin/python" -c "import json, jsonschema; jsonschema.validate(json.load(open('/tmp/pqdocket-self.json')), json.load(open('schemas/scan-report.schema.json'))); print('report valid')"
 
-echo "== Noble bundle matches the audited sources"
-"$last/bin/python" scripts/bundle_noble.py --check
+echo "== JS bundles match their pinned sources"
+"$last/bin/python" scripts/bundle_js.py --check
 
 # Record pages in real browsers: optional, needs a Python with Playwright and its browsers.
 bpy="${PQDOCKET_BROWSER_PYTHON:-}"

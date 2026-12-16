@@ -40,7 +40,7 @@ def strict(pairs):
 r = json.load(open(sys.argv[1]), object_pairs_hook=strict)
 assert set(r) == {"format", "version", "bundle", "sha256", "signer", "signatures", "stamps"}
 assert r["format"] == "pqdocket-record" and type(r["version"]) is int and r["version"] == 1
-assert r["stamps"] == [], "time stamps are not checked by this recipe"
+assert isinstance(r["stamps"], list) and len(r["stamps"]) <= 2
 b64 = lambda s: base64.b64decode(s, validate=True)
 bundle = b64(r["bundle"])
 digest = hashlib.sha256(bundle).hexdigest()
@@ -67,6 +67,15 @@ assert kid == r["signer"]["key_id"], "stated key ID does not match the keys"
 open("bundle.json", "wb").write(bundle)
 open("message", "wb").write(b"pqdocket-record-v1\n" + digest.encode())
 print("signer key ID:", " ".join(kid[i:i + 4] for i in range(0, 64, 4)))
+# What the time stamps cover: the signed hash and both signatures.
+sig = {a: hashlib.sha256(open(a + ".sig", "rb").read()).hexdigest() for a in ("ed25519", "ml_dsa_65")}
+stamped = hashlib.sha256(f"pqdocket-stamp-v1\n{digest}\n{sig['ed25519']}\n{sig['ml_dsa_65']}\n".encode())
+open("stamped.hex", "w").write(stamped.hexdigest())
+for st in r["stamps"]:
+    if st["type"] == "rfc3161":
+        open("freetsa.tst", "wb").write(b64(st["token"]))
+    elif st["type"] == "opentimestamps":
+        open("record.ots", "wb").write(b64(st["proof"]))
 PY
 for alg in ed25519 ml_dsa_65; do
   openssl pkeyutl -verify -pubin -keyform DER -inkey $alg.der -rawin -in message -sigfile $alg.sig
@@ -76,17 +85,70 @@ The Python part must finish without an `AssertionError`, both `openssl` lines mu
 `Signature Verified Successfully`, and the printed key ID must match the one the operator gave
 you. `bundle.json` holds the signed verdicts.
 
+### Time stamps (if the record has them)
+FreeTSA, with its root certificate from https://freetsa.org/files/cacert.pem (SHA-256 of the DER
+form: `a6379e7cecc05faa3cbf076013d745e327bbbaa38c0b9af22469d4701d18aabc`):
+```bash
+openssl ts -reply -token_in -in freetsa.tst -text | grep -E "Time stamp|Accuracy"
+openssl ts -verify -token_in -in freetsa.tst -digest $(cat stamped.hex) -CAfile cacert.pem
+```
+pqdocket accepts tokens carrying only FreeTSA's current time-stamping certificate (SHA-256
+`32e841a95cc1164101ffde41298ef2fc75c1c4372ef095e88a6bbd47dfb191fc`, valid until 2040) and its
+root, each at most once. If FreeTSA renews its certificate early, `pqdocket stamp` reports "not
+stamped (... not FreeTSA's)" until pqdocket is updated with the new one; the Bitcoin stamp still
+works meanwhile.
+
+After FreeTSA's certificate expires (2040), add `-attime <stamp time as Unix seconds>` to the
+`-verify` line. pqdocket also refuses tokens that are not strict DER, carry CRLs or unsigned
+attributes, use another hash than SHA-256, or date from before 2025; plain openssl doesn't.
+```
+Bitcoin, with the OpenTimestamps client (`pip install opentimestamps-client`), which checks the
+proof against your own Bitcoin node or, with `--no-bitcoin`, shows the block it claims:
+```bash
+ots verify -d $(cat stamped.hex) record.ots
+```
+
+## Time stamps
+`pqdocket check --sign --stamp` (or `pqdocket stamp` on an existing record) adds two outside time
+stamps over the signed hash and both signatures. Only that hash (and, to complete or check the
+Bitcoin stamp, block heights) is sent. FreeTSA, the OpenTimestamps calendars and the Bitcoin
+explorers see your IP address and that the request comes from pqdocket; requests go through
+`HTTPS_PROXY` if it is set.
+- **FreeTSA** (RFC 3161) answers at once. Its signature is classical, so a large quantum computer
+  could one day forge such tokens.
+- **Bitcoin, through OpenTimestamps**: a proof made only of hashes, so quantum computers don't
+  break it. It is complete a few hours later: run `pqdocket stamp` on the record again. No key is
+  needed, because stamps date the record and are not part of what is signed.
+
+A stamp shows the record existed **no later than** its time:
+- FreeTSA: the token's time plus its stated accuracy, rounded up to the second.
+- Bitcoin: the block it is in. A block's own time stamp is approximate (miners can set it an hour
+  or two off), so pqdocket says "mined around" that time; it is a quantum-safe bound, FreeTSA is
+  the precise one.
+
+`pqdocket verify` checks FreeTSA offline; `pqdocket verify --online` also checks the Bitcoin proof
+against block headers from public explorers: at least two of mempool.space, blockstream.info and
+mempool.emzy.de must return the same header (the first and last run the same software), and the
+header must carry real proof of work. When `pqdocket stamp` completes a Bitcoin stamp, it keeps a
+calendar's answer only after the block header confirms it. The page checks FreeTSA itself and shows which Bitcoin block
+the proof claims; a page can't fetch Bitcoin headers. A stamp that fails its check makes the whole
+record invalid.
+
 ## What a valid record means
 - The verdicts are exactly what the holder of that key signed. Ed25519 and ML-DSA-65 both signed
   them, so forging a record needs breaking both (ML-DSA-65 resists quantum computers).
-- The signing time inside is the signer's own clock. Records do not carry outside time stamps yet;
-  one that does is refused rather than shown unchecked.
+- Without time stamps, the signing time inside is the signer's own clock. With them, the record
+  existed no later than the FreeTSA time and, once checked online, the Bitcoin block's time.
 - It does not mean the verdicts are right: they say what pqdocket found in the files it read.
 
 ## Format (version 1)
 - Record JSON: exactly the fields `format`, `version`, `bundle`, `sha256`, `signer` (`key_id`,
-  `ed25519`, `ml_dsa_65`), `signatures` (`ed25519`, `ml_dsa_65`), `stamps` (empty). Unknown or
-  duplicate fields are refused.
+  `ed25519`, `ml_dsa_65`), `signatures` (`ed25519`, `ml_dsa_65`), `stamps`. Unknown or duplicate fields are
+  refused.
+- Stamps: at most one `{"type": "rfc3161", "authority": "freetsa.org", "token": <base64 TimeStampToken>}`
+  and one `{"type": "opentimestamps", "proof": <base64 detached .ots file>}`, both over
+  SHA-256(`pqdocket-stamp-v1\n` + bundle hash hex + `\n` + SHA-256 hex of the Ed25519 signature +
+  `\n` + SHA-256 hex of the ML-DSA-65 signature + `\n`).
 - Canonical bundle: JSON with sorted ASCII keys, no spaces, UTF-8, integers only (at most 2^53-1),
   no duplicate keys.
 - Signed message: `pqdocket-record-v1\n` followed by the lowercase hex SHA-256 of the bundle bytes.

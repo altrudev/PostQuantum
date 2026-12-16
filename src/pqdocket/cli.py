@@ -20,11 +20,13 @@ from .claims import (
 from .evidence import gather
 from .record import (
     RecordError,
+    add_stamps,
     default_keys_dir,
     format_key_id,
     keygen,
     load_record,
     make_bundle,
+    merge_stamps,
     sign,
     verify,
     write_record,
@@ -76,27 +78,62 @@ def _print_verdicts(result: dict[str, Any], details: bool, signing: bool = False
         print("CBOM files skipped: " + "; ".join(result["inputs"]["cbom_errors"]))
 
 
-def _write_signed(result: dict[str, Any], record_path: str, keys: str | None) -> None:
+STAMP_HELP = ("also get outside time stamps (FreeTSA and Bitcoin via OpenTimestamps): only a hash is sent, "
+              "but those services see your IP address")
+PRIVACY = ("Time stamps: only a hash is sent; FreeTSA, the OpenTimestamps calendars and (to complete it) "
+           "Bitcoin explorers see your IP address and that the request comes from pqdocket.")
+
+
+def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, stamp: bool = False) -> None:
     folder = Path(keys).expanduser() if keys else default_keys_dir()
     record = sign(make_bundle(result), folder)
     html = Path(record_path)
+    said = []
+    if stamp:
+        print(PRIVACY)
+        said = add_stamps(record)
     json_path = write_record(record, html)
+    for line in said:
+        print(f"  {line}")
     print(f"Signed record written to {html} and {json_path}")
     print(f"Signer key ID: {format_key_id(record['signer']['key_id'])}")
 
 
-def _verify(path: Path, key_id: str | None) -> int:
+def _stamp_existing(path: Path) -> None:
+    loaded = load_record(path)
+    is_page = path.suffix.lower() in (".html", ".htm")
+    sibling = path.with_suffix(".json") if is_page else path.with_suffix(".html")
+    print(PRIVACY)
+    said = merge_stamps(loaded.record, load_record(sibling).record) if sibling.exists() else []
+    check = verify(loaded.record)
+    if not check.ok:
+        raise RecordError("this record does not verify, so it won't be stamped: " + "; ".join(check.problems))
+    said += add_stamps(loaded.record)
+    html = path if is_page else sibling
+    json_path = write_record(loaded.record, html)
+    for line in said:
+        print(f"  {line}")
+    print(f"Updated {html} and {json_path}")
+
+
+def _verify(path: Path, key_id: str | None, online: bool = False) -> int:
     if key_id is not None and not key_id.strip():
         raise RecordError("--key-id is empty; give the full key ID the signer published")
     loaded = load_record(path)
-    result = verify(loaded.record, key_id)
+    if online and any(isinstance(st, dict) and st.get("type") == "opentimestamps"
+                      for st in loaded.record.get("stamps") or []):
+        print("Checking the Bitcoin stamp online: block heights are sent to public explorers.")
+    result = verify(loaded.record, key_id, online=online)
     for name, passed, detail in result.checks:
         print(f"{'[ok]' if passed else '[x] '} {name}: {detail}")
+    for name, detail in result.notes:
+        print(f"[--] {name}: {detail}")
     page_ok = loaded.page in (None, "exact")
     if loaded.page is not None:
         print("[ok] Page: exactly what this pqdocket makes for the signed record" if page_ok
               else f"[x]  Page: {loaded.page}; what it shows can't be trusted")
-    print("[--] Outside time stamps: none (the signing time is the signer's own statement)")
+    if not loaded.record.get("stamps"):
+        print("[--] Outside time stamps: none (the signing time is the signer's own statement)")
     bundle = result.bundle
     verdicts = bundle.get("verdicts", {}) if isinstance(bundle.get("verdicts"), dict) else {}
     if result.ok:
@@ -105,8 +142,12 @@ def _verify(path: Path, key_id: str | None) -> int:
             if isinstance(v, dict):
                 print(f"  {LABELS.get(str(v.get('verdict')), v.get('verdict'))}: {v.get('statement')}")
     if result.ok and page_ok:
-        print(f"\nValid: unchanged since signing, signed by key {format_key_id(result.key_id)}"
-              f" at {bundle.get('created_at', '?')} (signer's clock).")
+        parts = [f"existed by {t:%Y-%m-%d %H:%M:%S} UTC ({n})" for n, t in result.existed_by]
+        if result.bitcoin:
+            parts.append(f"in Bitcoin block {result.bitcoin.height}, mined around "
+                         f"{result.bitcoin.mined:%Y-%m-%d %H:%M} UTC")
+        when = "; ".join(parts) if parts else f"signed at {bundle.get('created_at', '?')} (signer's clock)"
+        print(f"\nValid: unchanged since signing, signed by key {format_key_id(result.key_id)}, {when}.")
         if not result.key_pinned:
             print("Who signed it is not checked: pass --key-id with the ID the signer gave you.")
         return 0
@@ -137,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--record", default="pqdocket-record.html",
                        help="where --sign writes the record (default: pqdocket-record.html, plus .json)")
     check.add_argument("--keys", help="signing key folder (default: ~/.config/pqdocket/keys)")
+    check.add_argument("--stamp", action="store_true", help=STAMP_HELP)
 
     kg = sub.add_parser("keygen", help="Make your own signing key (Ed25519 + ML-DSA-65) for records")
     kg.add_argument("--keys", help="key folder (default: ~/.config/pqdocket/keys)")
@@ -145,10 +187,16 @@ def main(argv: list[str] | None = None) -> int:
     sg.add_argument("verdicts", help="verdicts JSON from pqdocket check --output")
     sg.add_argument("--record", default="pqdocket-record.html")
     sg.add_argument("--keys", help="signing key folder (default: ~/.config/pqdocket/keys)")
+    sg.add_argument("--stamp", action="store_true", help=STAMP_HELP)
+
+    st = sub.add_parser("stamp", help="Add outside time stamps to a record, or complete its Bitcoin stamp")
+    st.add_argument("record", help="the record's .html or .json (both copies are updated)")
 
     vf = sub.add_parser("verify", help="Check a signed record (.html or .json)")
     vf.add_argument("record")
     vf.add_argument("--key-id", help="the signer key ID you expect (get it from the signer, not the record)")
+    vf.add_argument("--online", action="store_true",
+                    help="also check the Bitcoin time stamp against block headers from public explorers")
 
     claim = sub.add_parser("claim", help='Add a claim in plain English, e.g. "api.example.com uses hybrid ML-KEM"')
     claim.add_argument("text")
@@ -177,9 +225,11 @@ def main(argv: list[str] | None = None) -> int:
             result = json.loads(Path(args.verdicts).read_text("utf-8"))
             if not isinstance(result, dict) or "verdicts" not in result:
                 raise RecordError(f"{args.verdicts} is not verdicts from pqdocket check --output")
-            _write_signed(result, args.record, args.keys)
+            _write_signed(result, args.record, args.keys, args.stamp)
+        elif args.command == "stamp":
+            _stamp_existing(Path(args.record))
         elif args.command == "verify":
-            return _verify(Path(args.record), args.key_id)
+            return _verify(Path(args.record), args.key_id, args.online)
         elif args.command == "import":
             _emit(import_cboms(args.cboms).to_dict(), args.output, "Inventory")
         elif args.command == "scan":
@@ -214,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
                                              encoding="utf-8")
                 print(f"Verdicts written to {args.output}")
             if args.sign:
-                _write_signed(result, args.record, args.keys)
+                _write_signed(result, args.record, args.keys, args.stamp)
     except BrokenPipeError:  # output piped into e.g. `head`
         return 0
     except (OSError, ValueError) as exc:  # CbomError, ClaimError and RecordError are ValueErrors
