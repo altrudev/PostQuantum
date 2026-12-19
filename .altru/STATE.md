@@ -29,9 +29,16 @@ v0.6.0 released 2026-12-16 (https://github.com/altrudev/PostQuantum/releases/tag
 - Real end-to-end: record stamped 19:27 UTC, Bitcoin-complete in block 980319, verified online (2 explorers) and in all 3 browsers; both kept as fixtures.
 
 ## Next
-1. Sign pqdocket's own releases with the hybrid scheme + stamps (scripts/release.sh).
+1. Val decides where the release key lives (needs his call), then: pqdocket keygen into that folder, write RELEASE-KEY-ID (full hex) in the repo and publish the same ID on altru.dev; independent review of signed releases; merge; release v0.7.0 signed.
 2. R3 evidence graph (stable fingerprints, verdict diffs).
-3. Backlog: use structural key/cert findings in `pqdocket check`; exact-path-only exclusion for _is_own_output.
+3. Backlog: structural key/cert findings in `pqdocket check`; exact-path-only exclusion for _is_own_output.
+
+## Signed releases (branch altru/signed-releases, 0.7.0)
+- record.verify(kind="verdicts"|"release"): bundle_type is signed, so a release can't pass as verdicts or the reverse. Release bundle: name, version, tag=v+version, commit (40 or 64 hex: this repo uses SHA-256 git objects), artifacts (name, bytes, sha256).
+- scripts/sign_release.py (called by release.sh when PQDOCKET_RELEASE_KEYS is set; checks against RELEASE-KEY-ID before publishing); `pqdocket verify-release FOLDER --key-id`; `pqdocket stamp release-signature.json` completes Bitcoin (json only, no page).
+- Tested live with a throwaway key on the v0.6.0 files (not uploaded).
+- Review: 2 HIGH (unlisted files in the folder ignored -> now every file must be signed, a package must match; key readable while the stick is mounted -> passphrase-protected keys, build before plugging in, stop agents, docs honest), 4 MEDIUM (SHA256SUMS now signed + notes lead with verify-release; tag/commit/created_at printed + --version; FreeTSA stamp required + --signed-before for retired keys; VERIFY.md release steps + verdict bundle_type check), LOWs (early RELEASE-KEY-ID check, key must match before signing, fullmatch, exact bundle keys, name fixed, wording).
+- Waiting on Val: key on encrypted USB (pqdocket keygen --passphrase), then RELEASE-KEY-ID + altru.dev.
 
 ## Gotchas
 - VPS has Python 3.12 and 3.14 only; 3.11 and 3.13 are not checked locally (check.sh says so).
