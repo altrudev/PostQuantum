@@ -29,11 +29,38 @@ v0.6.0 released 2026-12-16 (https://github.com/altrudev/PostQuantum/releases/tag
 - Real end-to-end: record stamped 19:27 UTC, Bitcoin-complete in block 980319, verified online (2 explorers) and in all 3 browsers; both kept as fixtures.
 
 ## Next
-1. Sign pqdocket's own releases with the hybrid scheme + stamps (scripts/release.sh).
-2. R3 evidence graph (stable fingerprints, verdict diffs).
-3. Backlog: use structural key/cert findings in `pqdocket check`; exact-path-only exclusion for _is_own_output.
+1. Fold Val's decisions into the guard spec body (T5, Tier D after he confirms; T8 rewrite; merchant-signed total; SMS visual only), then copy the spec into .altru/specs/transaction-guard.md.
+2. Build two-machine co-signing (separate system accounts on VPS + prometheus, reproducible-build compare, both signatures required in verify-release, root key statement); clone PostQuantum on prometheus. Then independent review, merge altru/signed-releases, release v0.7.0.
+3. Pick the name (TapSeal / ExactTap) after a CIPO + USPTO search.
+4. R3 evidence graph (stable fingerprints, verdict diffs).
+5. Backlog: structural key/cert findings in `pqdocket check`; exact-path-only exclusion for _is_own_output.
+
+## Signed releases (branch altru/signed-releases, 0.7.0)
+- record.verify(kind="verdicts"|"release"): bundle_type is signed, so a release can't pass as verdicts or the reverse. Release bundle: name, version, tag=v+version, commit (40 or 64 hex: this repo uses SHA-256 git objects), artifacts (name, bytes, sha256).
+- scripts/sign_release.py (called by release.sh when PQDOCKET_RELEASE_KEYS is set; checks against RELEASE-KEY-ID before publishing); `pqdocket verify-release FOLDER --key-id`; `pqdocket stamp release-signature.json` completes Bitcoin (json only, no page).
+- Tested live with a throwaway key on the v0.6.0 files (not uploaded).
+- Review: 2 HIGH (unlisted files in the folder ignored -> now every file must be signed, a package must match; key readable while the stick is mounted -> passphrase-protected keys, build before plugging in, stop agents, docs honest), 4 MEDIUM (SHA256SUMS now signed + notes lead with verify-release; tag/commit/created_at printed + --version; FreeTSA stamp required + --signed-before for retired keys; VERIFY.md release steps + verdict bundle_type check), LOWs (early RELEASE-KEY-ID check, key must match before signing, fullmatch, exact bundle keys, name fixed, wording).
+- Waiting on Val: key on encrypted USB (pqdocket keygen --passphrase), then RELEASE-KEY-ID + altru.dev.
+
+## Direction change (2026-12-20): PostQuantum grows into the transaction guard
+- Spec (Docs): https://claude.ai/artifact/2WcYBrumaTQ7K847sh5PPs ; Val's decisions are noted in its last section, NOT yet folded into the body.
+- Decided: guard lives in this repo, pqdocket = its connection (post-quantum transport) checker; core in Go; user confirms the real, merchant-signed total on the guard's own card every time (no preset limits); SMS only as a visual match, never the confirmation; propose verifier partners via the Federation.
+- Recommended, Val's "Ok" ambiguous - confirm: T5 classical-only origins allowed with a receipt note (downgrades denied); Tier D devices run with reduced protection and say so.
+- T8 to rewrite: no denial of a user-confirmed payment just for being unusual; only unusual + another warning sign. State the gap: a user talked into paying a scammer can't be fully stopped with zero prompts.
+- Open: delay budget (proposed: no noticeable delay vs a card tap, measure on S22 Ultra); name (TrueTap rejected: true-tap.com is an NFC/crypto auth company; TapSeal and ExactTap pass a web check, .com for sale, CIPO/USPTO not searched).
+- Release signing plan changed: two machines (VPS + prometheus) build independently, sign only if byte-identical, both signatures required; each key in its own system account; Val's stick key = offline root that only names the machine keys. Not built. It replaces the PQ-02 agent check and the stick-per-release step on altru/signed-releases.
+
+## DDC Radial + RadialD audit (2026-12-20, ~/audit/pq-ddc-20261220 on the VPS)
+RadialD weak-link bound before fixes: agent shell on prometheus (assurance 0.39, conditional_execution). Fixed with regression tests:
+- PQ-01 untracked files shipped under a signed commit -> release.sh refuses untracked files and builds from `git archive $commit` (same wheel/sdist file lists).
+- PQ-02 agents run as the signing user -> sign_release.py refuses while agent/remote-shell processes run (/proc scan, fails closed; PQDOCKET_AGENT_PATTERNS adds); `--preflight` runs before the stick prompt.
+- PQ-03 plain keys could sign -> both key files must be encrypted (record.keys_fully_encrypted).
+- PQ-04 commit read after the pause -> commit captured at build, passed as --commit, HEAD + clean re-checked before signing and tagging; tag points at $commit.
+- PQ-07 hidden --allow-unstamped removed from the public CLI; dry runs use scripts/verify_dry_run.py (not in the wheel).
+- Open: PQ-05 build backend (hatchling>=1.27) and dev tools unpinned; evidence doesn't record the backend version.
 
 ## Gotchas
+- sign_release.py refuses to run from any agent shell (Lullwire, altru-remote-agent): the real signing must be typed by Val in a local terminal on prometheus. Prometheus has no PostQuantum checkout yet.
 - VPS has Python 3.12 and 3.14 only; 3.11 and 3.13 are not checked locally (check.sh says so).
 - `pqdocket check` does not yet use the new structural key/cert findings; it still uses its own disproof grep (KEY_PATTERNS). Wire them in when touching check.
 - pytest addopts already has -q; don't pass -q again or the pass count disappears.

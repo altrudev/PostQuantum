@@ -14,3 +14,4 @@ junit.xml
 release-evidence.json
 .venv-*/
 release-out/
+release-work/

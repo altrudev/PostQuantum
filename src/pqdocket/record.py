@@ -88,10 +88,30 @@ def openssl() -> str:
     return exe
 
 
-def _run(args: list[str], what: str) -> subprocess.CompletedProcess[bytes]:
+def _run_with_pass_fd(args: list[str], data: bytes, passphrase: str) -> subprocess.CompletedProcess[bytes]:
+    """openssl with `data` on stdin and the passphrase on a separate pipe (-passout fd:N)."""
+    read_fd, write_fd = os.pipe()
+    try:
+        os.write(write_fd, passphrase.encode() + b"\n")
+        os.close(write_fd)
+        write_fd = -1
+        with tempfile.TemporaryDirectory() as t:
+            return subprocess.run([*args, "-passout", f"fd:{read_fd}"], input=data, capture_output=True,
+                                  timeout=60, check=False, pass_fds=(read_fd,), env=tsa.clean_env(Path(t)))
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RecordError(f"key encryption failed: {exc}") from exc
+    finally:
+        os.close(read_fd)
+        if write_fd >= 0:
+            os.close(write_fd)
+
+
+def _run(args: list[str], what: str, passphrase: str | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run openssl. A passphrase goes to it on stdin, never on the command line or in the environment."""
     try:
         with tempfile.TemporaryDirectory() as t:
-            return subprocess.run(args, capture_output=True, timeout=60, check=False, env=tsa.clean_env(Path(t)))
+            return subprocess.run(args, capture_output=True, timeout=60, check=False, env=tsa.clean_env(Path(t)),
+                                  input=(passphrase + "\n").encode() if passphrase is not None else None)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RecordError(f"{what} failed: {exc}") from exc
 
@@ -158,7 +178,7 @@ def _safe_keys_dir(keys_dir: Path) -> None:
         raise RecordError(f"{keys_dir} can be written by other users; run: chmod 700 {keys_dir}")
 
 
-def keygen(keys_dir: Path) -> dict[str, Any]:
+def keygen(keys_dir: Path, passphrase: str | None = None) -> dict[str, Any]:
     """Make a new hybrid signing key. Refuses to overwrite an existing one.
 
     Keys are made in a private temporary folder inside the key folder and moved into place only
@@ -174,11 +194,21 @@ def keygen(keys_dir: Path) -> dict[str, Any]:
         spki = {}
         for alg, name in KEY_FILES.items():
             path = work / name
-            done = _run([exe, "genpkey", "-algorithm", OPENSSL_ALG[alg], "-out", str(path)], "key generation")
+            if passphrase is None:
+                done = _run([exe, "genpkey", "-algorithm", OPENSSL_ALG[alg], "-out", str(path)], "key generation")
+            else:
+                # The plain key stays in memory; it is written only encrypted, with scrypt (much
+                # slower to guess offline than openssl's default 2048-round PBKDF2).
+                plain = _run([exe, "genpkey", "-algorithm", OPENSSL_ALG[alg]], "key generation")
+                if plain.returncode != 0:
+                    raise RecordError(f"openssl could not make an {OPENSSL_ALG[alg]} key")
+                done = _run_with_pass_fd([exe, "pkcs8", "-topk8", "-v2", "aes-256-cbc", "-scrypt",
+                                          "-out", str(path)], plain.stdout, passphrase)
             if done.returncode != 0 or not path.is_file():
                 raise RecordError(f"openssl could not make an {OPENSSL_ALG[alg]} key")
             os.chmod(path, 0o600)
-            pub = _run([exe, "pkey", "-in", str(path), "-pubout", "-outform", "DER"], "public key export")
+            pub = _run([exe, "pkey", "-in", str(path), "-pubout", "-outform", "DER"]
+                       + (["-passin", "stdin"] if passphrase is not None else []), "public key export", passphrase)
             if pub.returncode != 0:
                 raise RecordError(f"openssl could not export the {OPENSSL_ALG[alg]} public key")
             spki[alg] = _check_spki(alg, pub.stdout)
@@ -243,9 +273,48 @@ def make_bundle(result: dict[str, Any]) -> dict[str, Any]:
             "verdicts": result}
 
 
-def sign(bundle: dict[str, Any], keys_dir: Path) -> dict[str, Any]:
+def make_release_bundle(name: str, version: str, commit: str, files: list[Path]) -> dict[str, Any]:
+    """The bundle a release signature covers: which commit, and each file's size and SHA-256."""
+    arts = []
+    for f in sorted(files, key=lambda p: p.name):
+        h = hashlib.sha256()
+        with f.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        arts.append({"name": f.name, "bytes": f.stat().st_size, "sha256": h.hexdigest()})
+    release = {"name": name, "version": version, "tag": "v" + version, "commit": commit, "artifacts": arts}
+    if not _release_ok(release):
+        raise RecordError("release details are not in the expected form (commit, tag, file names)")
+    return {"bundle_type": "pqdocket-release", "bundle_version": 1, "created_at": utc_now(), "release": release}
+
+
+def keys_encrypted(keys_dir: Path) -> bool:
+    """True if either private key file is passphrase-protected."""
+    for name in KEY_FILES.values():
+        try:
+            if "ENCRYPTED PRIVATE KEY" in (keys_dir / name).read_text("ascii", "replace"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def keys_fully_encrypted(keys_dir: Path) -> bool:
+    """True only if every private key file is passphrase-protected (release keys must be)."""
+    try:
+        return all("ENCRYPTED PRIVATE KEY" in (keys_dir / name).read_text("ascii", "replace")
+                   for name in KEY_FILES.values())
+    except OSError:
+        return False
+
+
+def sign(bundle: dict[str, Any], keys_dir: Path, passphrase: str | None = None) -> dict[str, Any]:
     exe = openssl()
     public = load_public(keys_dir)
+    if keys_encrypted(keys_dir) and passphrase is None:
+        raise RecordError(f"the key in {keys_dir} needs its passphrase")
+    if not keys_encrypted(keys_dir):
+        passphrase = None
     data = canonical(bundle)
     digest = hashlib.sha256(data).hexdigest()
     msg = message(digest)
@@ -256,9 +325,11 @@ def sign(bundle: dict[str, Any], keys_dir: Path) -> dict[str, Any]:
         for alg, name in KEY_FILES.items():
             spath = Path(tmp) / f"{alg}.sig"
             done = _run([exe, "pkeyutl", "-sign", "-inkey", str(keys_dir / name), "-rawin",
-                         "-in", str(mpath), "-out", str(spath)], "signing")
+                         "-in", str(mpath), "-out", str(spath)] + (["-passin", "stdin"] if passphrase is not None else []),
+                        "signing", passphrase)
             if done.returncode != 0:
-                raise RecordError(f"openssl could not sign with {keys_dir / name}")
+                raise RecordError(f"openssl could not sign with {keys_dir / name}"
+                                  + (" (wrong passphrase?)" if passphrase else ""))
             sig = spath.read_bytes()
             if len(sig) != SIG_LENGTH[alg]:
                 raise RecordError(f"{OPENSSL_ALG[alg]} signature has the wrong length")
@@ -268,7 +339,8 @@ def sign(bundle: dict[str, Any], keys_dir: Path) -> dict[str, Any]:
               "signer": {"key_id": public["key_id"], "ed25519": public["ed25519"],
                          "ml_dsa_65": public["ml_dsa_65"]},
               "signatures": signatures, "stamps": []}
-    result = verify(record)
+    kind = "release" if bundle.get("bundle_type") == "pqdocket-release" else "verdicts"
+    result = verify(record, kind=kind)
     if not result.ok:  # never hand out a record that does not verify
         raise RecordError("the new record did not verify: " + "; ".join(result.problems))
     return record
@@ -340,8 +412,42 @@ def stamp_digest(record: dict[str, Any]) -> bytes:
     return hashlib.sha256(STAMP_DOMAIN + text).digest()
 
 
+KINDS = {"verdicts": ("pqdocket-verdicts", "pqdocket verdicts"),
+         "release": ("pqdocket-release", "a pqdocket release")}
+HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
+ARTIFACT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,199}")
+
+
+def _release_ok(release: Any) -> bool:
+    """A release bundle: name, version, tag, commit, and the artifacts by name, size and SHA-256."""
+    if not isinstance(release, dict) or set(release) != {"name", "version", "tag", "commit", "artifacts"}:
+        return False
+    if not all(isinstance(release[k], str) for k in ("name", "version", "tag", "commit")):
+        return False
+    if release["name"] != "pqdocket" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]*", release["version"]):
+        return False
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", release["commit"]) or release["tag"] != "v" + release["version"]:
+        return False
+    arts = release["artifacts"]
+    if not isinstance(arts, list) or not 1 <= len(arts) <= 64:
+        return False
+    names = set()
+    for a in arts:
+        if not isinstance(a, dict) or set(a) != {"name", "bytes", "sha256"}:
+            return False
+        if not isinstance(a["name"], str) or not ARTIFACT_NAME.fullmatch(a["name"]) or a["name"] in names:
+            return False
+        if type(a["bytes"]) is not int or a["bytes"] < 0 or not isinstance(a["sha256"], str) \
+                or not HEX_SHA256.fullmatch(a["sha256"]):
+            return False
+        names.add(a["name"])
+    return True
+
+
 def verify(record: dict[str, Any], expected_key_id: str | None = None, online: bool = False,
-           header_for: Callable[[int], ots.Header] | None = None) -> Verification:
+           header_for: Callable[[int], ots.Header] | None = None, kind: str = "verdicts") -> Verification:
+    """Check a record. `kind` is what the caller expects it to hold: a record of the other kind
+    (a signed release offered as verdicts, or the reverse) fails the Contents check."""
     out = Verification()
     problem = _shape(record)
     if problem:
@@ -366,10 +472,13 @@ def verify(record: dict[str, Any], expected_key_id: str | None = None, online: b
     except (UnicodeDecodeError, ValueError, RecordError, RecursionError):
         bundle, same = {}, False
     out.add("Canonical form", same, "bundle is in canonical form" if same else "bundle is not canonical JSON")
-    kind = isinstance(bundle, dict) and bundle.get("bundle_type") == "pqdocket-verdicts" and \
+    btype, label = KINDS[kind]
+    good = isinstance(bundle, dict) and bundle.get("bundle_type") == btype and \
         type(bundle.get("bundle_version")) is int and bundle.get("bundle_version") == 1 and \
-        isinstance(bundle.get("verdicts"), dict)
-    out.add("Contents", kind, "pqdocket verdicts, bundle version 1" if kind else "not pqdocket verdicts")
+        (isinstance(bundle.get("verdicts"), dict) if kind == "verdicts" else
+         set(bundle) == {"bundle_type", "bundle_version", "created_at", "release"} and
+         isinstance(bundle.get("created_at"), str) and _release_ok(bundle.get("release")))
+    out.add("Contents", good, f"{label}, bundle version 1" if good else f"not {label}")
     out.bundle = bundle if isinstance(bundle, dict) else {}
 
     kid = key_id(spki["ed25519"], spki["ml_dsa_65"])

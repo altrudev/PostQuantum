@@ -16,4 +16,11 @@ Before a pull request, run `scripts/check.sh` (lint, type check, tests on every 
 
 Releases: bump `__version__` in `src/pqdocket/__init__.py`, merge to `main`, then run `scripts/release.sh` (dry run) and `scripts/release.sh --publish`. It refuses on a dirty tree, a branch other than `main`, failed checks or an existing tag, and publishes the packages with `release-evidence.json` and `SHA256SUMS`.
 
+Signing (full steps, including where the key lives, in [docs/RELEASING.md](docs/RELEASING.md)): set `PQDOCKET_RELEASE_KEYS` to the release key folder; the release is then signed and time-stamped as `release-signature.json`, checked against `RELEASE-KEY-ID` before publishing. `--publish` refuses an unsigned release unless `--unsigned` is given. A few hours later, complete the Bitcoin stamp and upload it again:
+
+```bash
+pqdocket stamp release-out/release-signature.json
+gh release upload v<version> release-out/release-signature.json --clobber
+```
+
 PR checklist: tests; docs/limitations; standards source checked; no secrets; schema changes versioned; false-positive behavior considered.
