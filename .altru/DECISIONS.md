@@ -20,3 +20,7 @@
 - 2026-12-15: An .html record is valid only if byte-identical to what this pqdocket renders for it; key IDs are full 256-bit SHA-256; records with stamps are refused until stamps are checked - from the independent review.
 - 2026-12-16: Time stamps sit outside the signed bundle and cover the bundle hash plus both signatures; FreeTSA checked with `openssl ts` against the pinned root at the token's own time; OpenTimestamps ported from PWX to Python; Bitcoin headers only with --online, 2 of 3 explorers, PoW floor. A failing stamp invalidates the record; an outage or pending proof does not.
 - 2026-12-16: pqdocket releases are signed with a separate release key (hybrid, same record format, bundle_type pqdocket-release) and time-stamped; key ID published in RELEASE-KEY-ID and on altru.dev. The authors still never sign verdicts.
+- 2026-12-20: PostQuantum grows into the transaction guard; pqdocket becomes its post-quantum connection checker - because one repo, one release process and one history.
+- 2026-12-20: Guard core in Go - because one source builds WebAssembly, Android, iOS, desktop and server.
+- 2026-12-20: Users confirm the real merchant-signed total every time, no preset limits; SMS is only a visual match - because preset amounts are clumsy and SMS is spoofable.
+- 2026-12-20: Releases will be co-signed by two machines with an offline root key - because automatic signing must not hinge on one machine.
