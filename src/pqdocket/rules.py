@@ -97,20 +97,21 @@ RULES = (
          "FN-DSA (Falcon) is being specified as NIST FIPS 206 and is not yet a final standard.",
          "Track FIPS 206 status; confirm provider version and avoid production reliance until "
          "final."),
+    # Gaps between command words are bounded (.{0,512}): an unbounded .* made a long hostile line quadratic.
     Rule("PQC-GEN-001", "RSA key generation command",
-         re.compile(r"\bopenssl\s+genrsa\b|\bgenpkey\b.*-algorithm\s+RSA\b|\bssh-keygen\b.*-t\s*rsa\b",
+         re.compile(r"\bopenssl\s+genrsa\b|\bgenpkey\b.{0,512}-algorithm\s+RSA\b|\bssh-keygen\b.{0,512}-t\s*rsa\b",
                     re.IGNORECASE),
          "public_key", "RSA", SHOR, "high",
          "A build or deploy step creates RSA keys, so they are made wherever this runs.",
          "Find where the generated key is used; plan ML-DSA/ML-KEM or hybrid keys for that use."),
     Rule("PQC-GEN-002", "Elliptic-curve key generation command",
-         re.compile(r"\bopenssl\s+ecparam\b|\bgenpkey\b.*-algorithm\s+(?:EC|ED25519|ED448|X25519|X448)\b"
-                    r"|\bssh-keygen\b.*-t\s*(?:ecdsa|ed25519|dsa)\b", re.IGNORECASE),
+         re.compile(r"\bopenssl\s+ecparam\b|\bgenpkey\b.{0,512}-algorithm\s+(?:EC|ED25519|ED448|X25519|X448)\b"
+                    r"|\bssh-keygen\b.{0,512}-t\s*(?:ecdsa|ed25519|dsa)\b", re.IGNORECASE),
          "public_key", "Elliptic curve", SHOR, "high",
          "A build or deploy step creates elliptic-curve (or DSA) keys.",
          "Find where the generated key is used; plan a post-quantum or hybrid replacement."),
     Rule("PQC-GEN-003", "Diffie-Hellman parameter generation",
-         re.compile(r"\bopenssl\s+dhparam\b|\bgenpkey\b.*-algorithm\s+DHX?\b|\bssl_dhparam\b", re.IGNORECASE),
+         re.compile(r"\bopenssl\s+dhparam\b|\bgenpkey\b.{0,512}-algorithm\s+DHX?\b|\bssl_dhparam\b", re.IGNORECASE),
          "key_establishment", "DH", SHOR, "high",
          "Finite-field DH parameters mean classical DH key exchange is configured.",
          "Prefer hybrid ML-KEM groups (e.g. X25519MLKEM768) in TLS configuration."),

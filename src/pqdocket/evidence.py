@@ -278,17 +278,18 @@ def key_material(ctx: Context) -> list[Hit]:
     return hits
 
 
+# Gaps between command words are bounded (.{0,512}): an unbounded .* made a long hostile line quadratic.
 BUILD_PATTERNS = [
     (re.compile(r"\bopenssl\s+dhparam\b"), "openssl dhparam (DH parameters)", True),
     (re.compile(r"\bssl_dhparam\b"), "web server DH parameters (ssl_dhparam)", True),
     (re.compile(r"\bssl_ecdh_curve\b"), "web server ECDH curve setting (ssl_ecdh_curve)", True),
     (re.compile(r"\bopenssl\s+ecparam\b"), "openssl ecparam (EC key generation)", False),
-    (re.compile(r"\bgenpkey\b.*-algorithm\s+(?:DH|DHX|X25519|X448)\b", re.IGNORECASE),
+    (re.compile(r"\bgenpkey\b.{0,512}-algorithm\s+(?:DH|DHX|X25519|X448)\b", re.IGNORECASE),
      "openssl genpkey DH/X25519", True),
-    (re.compile(r"\bopenssl\s+genrsa\b|\bgenpkey\b.*-algorithm\s+RSA\b", re.IGNORECASE),
+    (re.compile(r"\bopenssl\s+genrsa\b|\bgenpkey\b.{0,512}-algorithm\s+RSA\b", re.IGNORECASE),
      "RSA key generation", False),
-    (re.compile(r"\bssh-keygen\b.*-t\s*(?:rsa|ecdsa|dsa)\b", re.IGNORECASE), "ssh-keygen RSA/ECDSA/DSA key", False),
-    (re.compile(r"\bopenssl\s+req\b.*-newkey\s+(?:rsa|ec)\b", re.IGNORECASE),
+    (re.compile(r"\bssh-keygen\b.{0,512}-t\s*(?:rsa|ecdsa|dsa)\b", re.IGNORECASE), "ssh-keygen RSA/ECDSA/DSA key", False),
+    (re.compile(r"\bopenssl\s+req\b.{0,512}-newkey\s+(?:rsa|ec)\b", re.IGNORECASE),
      "certificate request with RSA/EC key", False),
 ]
 
