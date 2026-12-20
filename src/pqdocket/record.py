@@ -299,6 +299,15 @@ def keys_encrypted(keys_dir: Path) -> bool:
     return False
 
 
+def keys_fully_encrypted(keys_dir: Path) -> bool:
+    """True only if every private key file is passphrase-protected (release keys must be)."""
+    try:
+        return all("ENCRYPTED PRIVATE KEY" in (keys_dir / name).read_text("ascii", "replace")
+                   for name in KEY_FILES.values())
+    except OSError:
+        return False
+
+
 def sign(bundle: dict[str, Any], keys_dir: Path, passphrase: str | None = None) -> dict[str, Any]:
     exe = openssl()
     public = load_public(keys_dir)

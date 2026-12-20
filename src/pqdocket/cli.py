@@ -297,7 +297,6 @@ def main(argv: list[str] | None = None) -> int:
     vr.add_argument("--version", help="fail unless the signature is for this version, e.g. 0.7.0")
     vr.add_argument("--signed-before", metavar="DATE",
                     help="fail unless FreeTSA shows it existed before DATE (UTC), e.g. a retired key's date")
-    vr.add_argument("--allow-unstamped", action="store_true", help=argparse.SUPPRESS)  # release.sh dry runs
 
     claim = sub.add_parser("claim", help='Add a claim in plain English, e.g. "api.example.com uses hybrid ML-KEM"')
     claim.add_argument("text")
@@ -339,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
             return _verify(Path(args.record), args.key_id, args.online)
         elif args.command == "verify-release":
             return _verify_release(Path(args.folder), args.key_id, args.online, args.signature, args.version,
-                                   args.signed_before, args.allow_unstamped)
+                                   args.signed_before)
         elif args.command == "import":
             _emit(import_cboms(args.cboms).to_dict(), args.output, "Inventory")
         elif args.command == "scan":
