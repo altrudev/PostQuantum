@@ -40,7 +40,17 @@ v0.6.0 released 2026-12-16 (https://github.com/altrudev/PostQuantum/releases/tag
 - Review: 2 HIGH (unlisted files in the folder ignored -> now every file must be signed, a package must match; key readable while the stick is mounted -> passphrase-protected keys, build before plugging in, stop agents, docs honest), 4 MEDIUM (SHA256SUMS now signed + notes lead with verify-release; tag/commit/created_at printed + --version; FreeTSA stamp required + --signed-before for retired keys; VERIFY.md release steps + verdict bundle_type check), LOWs (early RELEASE-KEY-ID check, key must match before signing, fullmatch, exact bundle keys, name fixed, wording).
 - Waiting on Val: key on encrypted USB (pqdocket keygen --passphrase), then RELEASE-KEY-ID + altru.dev.
 
+## DDC Radial + RadialD audit (2026-12-20, ~/audit/pq-ddc-20261220 on the VPS)
+RadialD weak-link bound before fixes: agent shell on prometheus (assurance 0.39, conditional_execution). Fixed with regression tests:
+- PQ-01 untracked files shipped under a signed commit -> release.sh refuses untracked files and builds from `git archive $commit` (same wheel/sdist file lists).
+- PQ-02 agents run as the signing user -> sign_release.py refuses while agent/remote-shell processes run (/proc scan, fails closed; PQDOCKET_AGENT_PATTERNS adds); `--preflight` runs before the stick prompt.
+- PQ-03 plain keys could sign -> both key files must be encrypted (record.keys_fully_encrypted).
+- PQ-04 commit read after the pause -> commit captured at build, passed as --commit, HEAD + clean re-checked before signing and tagging; tag points at $commit.
+- PQ-07 hidden --allow-unstamped removed from the public CLI; dry runs use scripts/verify_dry_run.py (not in the wheel).
+- Open: PQ-05 build backend (hatchling>=1.27) and dev tools unpinned; evidence doesn't record the backend version.
+
 ## Gotchas
+- sign_release.py refuses to run from any agent shell (Lullwire, altru-remote-agent): the real signing must be typed by Val in a local terminal on prometheus. Prometheus has no PostQuantum checkout yet.
 - VPS has Python 3.12 and 3.14 only; 3.11 and 3.13 are not checked locally (check.sh says so).
 - `pqdocket check` does not yet use the new structural key/cert findings; it still uses its own disproof grep (KEY_PATTERNS). Wire them in when touching check.
 - pytest addopts already has -q; don't pass -q again or the pass count disappears.

@@ -6,8 +6,15 @@ for the signing step, never on the VPS.
 
 Be clear about the limit: while the stick is unlocked, any program running as you on that machine
 (an AI agent's shell included) could read the key files, and the passphrase is the remaining guard.
-So stop agent sessions on prometheus before signing (release.sh asks you to), and keep the stick
-unplugged the rest of the time.
+So agent sessions on prometheus must be stopped before signing, and the stick stays unplugged the
+rest of the time. release.sh enforces this: before it asks for the stick, and again right before
+signing, it refuses while any agent or remote-shell program is running on the machine
+(altru-remote-agent, the Lullwire shell, Frequency-Commander's mcp_bridge, claude, codex, ...; add
+your own with PQDOCKET_AGENT_PATTERNS=name1:name2). Stop them first, for example
+`sudo systemctl stop altru-remote-agent` and quit the Lullwire app, and run the release from a
+terminal you type in yourself. Start them again after the stick is unplugged.
+
+It also refuses a release key that isn't passphrase-protected (both key files).
 
 ## Once: make the release key
 1. Use an encrypted USB stick (Ubuntu's Disks app: format it with "Password protect volume
@@ -26,7 +33,10 @@ unplugged the rest of the time.
 5. Unmount and unplug the stick.
 
 ## Each release
-1. Merge everything to `main` on GitHub; on prometheus: `git checkout main && git pull`.
+1. Merge everything to `main` on GitHub; on prometheus: `git checkout main && git pull`. The folder
+   must be clean, untracked files included (release.sh refuses otherwise). The packages are built
+   from a clean `git archive` export of that exact commit, and that commit is the one signed and
+   tagged; if HEAD moves during the release, nothing is signed or published.
 2. With the stick unplugged:
    ```bash
    scripts/release.sh                                   # dry run: checks, build, evidence
@@ -35,7 +45,7 @@ unplugged the rest of the time.
    (With `PQDOCKET_RELEASE_KEYS` set, the dry run also asks for the stick and passphrase and signs
    without contacting the time-stamp services, so the whole flow is tried before you publish.)
    It runs every check and builds everything first, prints the hashes, then asks you to stop agent
-   sessions and plug in the stick. It re-checks that exactly the built files are there and unchanged, makes sure the key is the one in
+   sessions, checks that they are stopped, and only then asks for the stick. It re-checks that exactly the built files are there and unchanged, makes sure the key is the one in
    `RELEASE-KEY-ID`, asks for the passphrase, signs (Ed25519 + ML-DSA-65), gets the FreeTSA stamp,
    sends the hash to OpenTimestamps, and asks you to unplug the stick before it publishes.
 3. Check what was published from a fresh download:
