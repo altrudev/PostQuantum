@@ -101,6 +101,10 @@
     row("Checked with", "pqdocket " + ((bundle.pqdocket || {}).version || "?"));
     const inputs = v.inputs || {};
     row("Files read", `${inputs.files_scanned ?? "?"} read, ${inputs.files_skipped ?? "?"} skipped, ${inputs.files_not_scanned ?? "?"} not readable by pqdocket`);
+    const code = inputs.code && typeof inputs.code === "object" ? inputs.code : null;
+    row("Code fingerprint", code ? `${code.fingerprint} (${code.files} files)` : "not recorded (older pqdocket)");
+    if (code && code.git_head) row("Git commit", `${code.git_head} (what the folder said, not checked)`);
+    if (v.signed_from === "file") row("Signed from", "a saved verdicts file, which could have been edited after the check");
     const box = $("verdicts");
     const list = Array.isArray(v.verdicts) ? v.verdicts : [];
     if (!list.length) box.append(el("p", "sub", "No claims were checked."));

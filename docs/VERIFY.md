@@ -14,6 +14,13 @@ pqdocket version makes for the signed record. Any added script, comment, tag or 
 page's security policy makes it fail, even if the signed data inside is genuine. A page made by a
 different pqdocket version also fails that comparison; check its `.json` copy instead.
 
+Add `--code FOLDER` to check that a folder is exactly the code the verdicts are about. It recomputes
+the code fingerprint in the signed verdicts: SHA-256 of `pqdocket-code-v1\n` and then, for each file
+sorted by path, the path, a zero byte, the file's SHA-256 in hex and `\n`. Version control and tool
+cache folders, dependency folders, symlinks, and the files and patterns the verdicts list under
+`left_out` and `exclude` are not part of it. Line endings count, so compare checkouts made the same
+way. The Git commit shown is only what the folder's own `.git` said.
+
 Get the key ID from the operator (their website, a signed email), never from the record itself:
 without it you know the record is unchanged, not who signed it.
 
@@ -139,6 +146,8 @@ record invalid.
   them, so forging a record needs breaking both (ML-DSA-65 resists quantum computers).
 - Without time stamps, the signing time inside is the signer's own clock. With them, the record
   existed no later than the FreeTSA time and, once checked online, the Bitcoin block's time.
+- They are about the code with the stated fingerprint. A record made with `pqdocket sign` from a saved
+  file says so, because that file could have been edited after the check.
 - It does not mean the verdicts are right: they say what pqdocket found in the files it read.
 
 ## Format (version 1)

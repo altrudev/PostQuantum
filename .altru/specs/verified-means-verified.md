@@ -13,4 +13,8 @@ Date: 2026-12-28   Size: Big   Status: built, waiting for review
 - [ ] Independent review before merge
 
 ## Out of scope
-- Naming the checked commit in a signed record; resource limits on hostile files.
+- Windows and macOS; signing releases.
+
+## Added 2026-12-28
+- Signed verdicts carry a fingerprint of the code they are about; `verify --code FOLDER` checks it. Git is never run on the checked folder.
+- Hostile files (huge OIDs, repeated record tags, deep nesting, wrong types in a CBOM) can't stall or crash a check - tests/test_hostile_files.py

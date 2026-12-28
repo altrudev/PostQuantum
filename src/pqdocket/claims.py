@@ -25,7 +25,7 @@ from .models import utc_now
 
 CLAIMS_FILE = "pqdocket-claims.json"
 CLAIMS_VERSION = "1.0.0"
-VERDICTS_VERSION = "1.0.0"
+VERDICTS_VERSION = "1.1.0"
 VERDICTS = ("verified", "partial", "unknown", "not_compliant")
 LABELS = {"verified": "Verified", "partial": "Partly shown", "unknown": "Unknown",
           "not_compliant": "Not met"}
@@ -107,7 +107,7 @@ def load_claims(path: Path) -> list[Claim]:
     try:
         data = json.loads(path.read_text("utf-8"))
         claims = [Claim(**c) for c in data["claims"]]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         raise ClaimError(f"{path}: not a valid pqdocket claims file ({exc})") from exc
     for c in claims:
         problems = [name for name, ok in (
@@ -430,6 +430,8 @@ def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
                 limitations=["Not evaluated: claim target and checked folder differ."]))
             continue
         verdicts.append(EVALUATORS[claim.template](claim, ctx))
+    if ctx.changed_since_start():
+        raise ClaimError("files changed while they were being checked; run the check again")
     s = ctx.report.summary
     counts = {k: sum(v.verdict == k for v in verdicts) for k in VERDICTS}
     return {
@@ -446,6 +448,7 @@ def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
             "cbom_sources": [{"path": src.path, "sha256": src.sha256, "tools": list(src.tools)}
                              for src in ctx.cbom_sources],
             "cbom_errors": ctx.cbom_errors,
+            "code": ctx.code,
         },
         "summary": counts,
         "verdicts": [asdict(v) for v in verdicts],

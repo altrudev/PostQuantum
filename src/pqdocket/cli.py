@@ -17,7 +17,7 @@ from .claims import (
     propose,
     save_claims,
 )
-from .evidence import gather
+from .evidence import compare_code, gather
 from .record import (
     RecordError,
     add_stamps,
@@ -84,9 +84,10 @@ PRIVACY = ("Time stamps: only a hash is sent; FreeTSA, the OpenTimestamps calend
            "Bitcoin explorers see your IP address and that the request comes from pqdocket.")
 
 
-def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, stamp: bool = False) -> None:
+def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, stamp: bool = False,
+                  checked_now: bool = False) -> None:
     folder = Path(keys).expanduser() if keys else default_keys_dir()
-    record = sign(make_bundle(result), folder)
+    record = sign(make_bundle(result, checked_now), folder)
     html = Path(record_path)
     said = []
     if stamp:
@@ -116,7 +117,28 @@ def _stamp_existing(path: Path) -> None:
     print(f"Updated {html} and {json_path}")
 
 
-def _verify(path: Path, key_id: str | None, online: bool = False) -> int:
+def _which_code(verdicts: dict[str, Any], folder: Path | None) -> bool:
+    """Say which code a genuine record is about; with --code, whether `folder` is that code."""
+    inputs = verdicts.get("inputs")
+    code = inputs.get("code") if isinstance(inputs, dict) else None
+    if isinstance(code, dict):
+        print(f"\nCode checked: {code.get('files')} files, fingerprint {code.get('fingerprint')}")
+        if code.get("git_head"):
+            print(f"  its .git named commit {code['git_head']} (what the folder said, not checked)")
+    else:
+        print("\nCode checked: not recorded (made by an older pqdocket)")
+    if verdicts.get("signed_from") == "file":
+        print("  Signed from a saved verdicts file, which could have been edited after the check.")
+    if folder is None:
+        if isinstance(code, dict):
+            print("  To check that a folder is this code: add --code <folder>")
+        return True
+    same, said = compare_code(code, folder)
+    print(f"{'[ok]' if same else '[x] '} Code: {said}")
+    return same
+
+
+def _verify(path: Path, key_id: str | None, online: bool = False, folder: Path | None = None) -> int:
     if key_id is not None and not key_id.strip():
         raise RecordError("--key-id is empty; give the full key ID the signer published")
     loaded = load_record(path)
@@ -141,6 +163,10 @@ def _verify(path: Path, key_id: str | None, online: bool = False) -> int:
         for v in verdicts.get("verdicts", []):
             if isinstance(v, dict):
                 print(f"  {LABELS.get(str(v.get('verdict')), v.get('verdict'))}: {v.get('statement')}")
+    code_ok = _which_code(verdicts, folder) if result.ok else True
+    if result.ok and page_ok and not code_ok:
+        print("\nNOT VALID FOR THIS FOLDER: the record is genuine, but not shown to be about this code.")
+        return 1
     if result.ok and page_ok:
         parts = [f"existed by {t:%Y-%m-%d %H:%M:%S} UTC ({n})" for n, t in result.existed_by]
         if result.bitcoin:
@@ -198,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     vf = sub.add_parser("verify", help="Check a signed record (.html or .json)")
     vf.add_argument("record")
     vf.add_argument("--key-id", help="the signer key ID you expect (get it from the signer, not the record)")
+    vf.add_argument("--code", metavar="FOLDER", help="also check that this folder is exactly the code that was checked")
     vf.add_argument("--online", action="store_true",
                     help="also check the Bitcoin time stamp against block headers from public explorers")
 
@@ -232,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "stamp":
             _stamp_existing(Path(args.record))
         elif args.command == "verify":
-            return _verify(Path(args.record), args.key_id, args.online)
+            return _verify(Path(args.record), args.key_id, args.online, Path(args.code) if args.code else None)
         elif args.command == "import":
             _emit(import_cboms(args.cboms).to_dict(), args.output, "Inventory")
         elif args.command == "scan":
@@ -270,9 +297,12 @@ def main(argv: list[str] | None = None) -> int:
                                              encoding="utf-8")
                 print(f"Verdicts written to {args.output}")
             if args.sign:
-                _write_signed(result, args.record, args.keys, args.stamp)
+                _write_signed(result, args.record, args.keys, args.stamp, checked_now=True)
     except BrokenPipeError:  # output piped into e.g. `head`
         return 0
+    except RecursionError:
+        print("pqdocket: error: a file is nested too deeply to read", file=sys.stderr)
+        return 2
     except (OSError, ValueError) as exc:  # CbomError, ClaimError and RecordError are ValueErrors
         kind = ("import" if isinstance(exc, CbomError) else "claim" if isinstance(exc, ClaimError)
                 else "record" if isinstance(exc, RecordError) else "error")

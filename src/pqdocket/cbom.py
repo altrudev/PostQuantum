@@ -43,7 +43,7 @@ def load_cbom(path: str | Path) -> tuple[SourceDocument, list[InventoryRecord]]:
         raise CbomError(f"{p}: larger than {MAX_CBOM_BYTES // 1_000_000} MB")
     try:
         doc = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise CbomError(f"{p}: not valid JSON ({exc})") from exc
     if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
         raise CbomError(f"{p}: not a CycloneDX document (bomFormat must be \"CycloneDX\")")
@@ -54,7 +54,14 @@ def load_cbom(path: str | Path) -> tuple[SourceDocument, list[InventoryRecord]]:
     components = doc.get("components", [])
     if not isinstance(components, list):
         raise CbomError(f"{p}: \"components\" must be a list")
+    try:
+        return _read(p, raw, doc, spec, components)
+    except MalformedError as exc:
+        raise CbomError(f"{p}: {exc}") from exc
 
+
+def _read(p: Path, raw: bytes, doc: dict[str, Any], spec: str,
+          components: list[Any]) -> tuple[SourceDocument, list[InventoryRecord]]:
     digest = hashlib.sha256(raw).hexdigest()
     serial = doc.get("serialNumber") if isinstance(doc.get("serialNumber"), str) else None
     tools = _tools(doc.get("metadata"))
@@ -79,13 +86,27 @@ def import_cboms(paths: list[str | Path]) -> Inventory:
                      utc_now(), sources, records)
 
 
-def _walk(components: list[Any]) -> Iterator[dict[str, Any]]:
+class MalformedError(ValueError):
+    """A part of the document has the wrong type. Refused, not skipped: a skipped part would be missed."""
+
+
+def _list(value: Any, what: str) -> list[Any]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise MalformedError(f"\"{what}\" must be a list")
+    return value
+
+
+def _walk(components: list[Any], depth: int = 0) -> Iterator[dict[str, Any]]:
+    if depth > 100:
+        raise MalformedError("components are nested more than 100 deep")
     for c in components:
         if isinstance(c, dict):
             yield c
             nested = c.get("components")
             if isinstance(nested, list):
-                yield from _walk(nested)
+                yield from _walk(nested, depth + 1)
 
 
 def _tools(metadata: Any) -> tuple[str, ...]:
@@ -94,7 +115,7 @@ def _tools(metadata: Any) -> tuple[str, ...]:
     tools = metadata.get("tools")
     items: list[Any] = []
     if isinstance(tools, dict):  # CycloneDX 1.5+
-        items = list(tools.get("components") or []) + list(tools.get("services") or [])
+        items = _list(tools.get("components"), "tools.components") + _list(tools.get("services"), "tools.services")
     elif isinstance(tools, list):  # legacy form
         items = tools
     out = []
@@ -109,7 +130,7 @@ def _dependency_links(dependencies: Any) -> dict[str, list[str]]:
     links: dict[str, list[str]] = {}
     for dep in dependencies if isinstance(dependencies, list) else []:
         if isinstance(dep, dict) and isinstance(dep.get("ref"), str):
-            targets = [r for key in ("dependsOn", "provides") for r in (dep.get(key) or [])
+            targets = [r for key in ("dependsOn", "provides") for r in _list(dep.get(key), key)
                        if isinstance(r, str)]
             links.setdefault(dep["ref"], []).extend(targets)
     return links
@@ -133,7 +154,7 @@ def _record(c: dict[str, Any], index: int, source: SourceDocument,
     parameter_set = _str(ap.get("parameterSetIdentifier"))
     curve = _str(ap.get("ellipticCurve")) or _str(ap.get("curve"))
     refs = _related_refs(cp)
-    for ref in links.get(c.get("bom-ref") or "", []):
+    for ref in links.get(_str(c.get("bom-ref")) or "", []):
         if ref not in refs:
             refs.append(ref)
 
@@ -151,7 +172,7 @@ def _record(c: dict[str, Any], index: int, source: SourceDocument,
     if own and (own == SHOR or not (family and relevance == SHOR)):
         relevance, basis = own, "pqdocket:quantum_relevance property"
 
-    seed = f"{source.sha256}:{c.get('bom-ref') or index}"
+    seed = f"{source.sha256}:{_str(c.get('bom-ref')) or index}"
     return InventoryRecord(
         record_id=hashlib.sha256(seed.encode()).hexdigest()[:16],
         asset_type=asset_type, name=name, algorithm_family=family, primitive=primitive,
@@ -171,9 +192,9 @@ def _classify_component(c: dict[str, Any]) -> str:
 
 
 def _pqdocket_relevance(c: dict[str, Any]) -> str | None:
-    for prop in c.get("properties") or []:
+    for prop in _list(c.get("properties"), "properties"):
         if (isinstance(prop, dict) and prop.get("name") == f"{PQD}quantum_relevance"
-                and prop.get("value") in RELEVANCE_VALUES):
+                and _str(prop.get("value")) in RELEVANCE_VALUES):
             return str(prop["value"])
     return None
 
@@ -194,13 +215,13 @@ def _related_refs(cp: dict[str, Any]) -> list[str]:
         secured = sub.get("securedBy")
         if isinstance(secured, dict):
             add(secured.get("algorithmRef"))
-        for suite in sub.get("cipherSuites") or []:
+        for suite in _list(sub.get("cipherSuites"), "cipherSuites"):
             if isinstance(suite, dict):
-                for ref in suite.get("algorithms") or []:
+                for ref in _list(suite.get("algorithms"), "algorithms"):
                     add(ref)
-        for ref in sub.get("cryptoRefArray") or []:
+        for ref in _list(sub.get("cryptoRefArray"), "cryptoRefArray"):
             add(ref)
-        for item in sub.get("relatedCryptographicAssets") or []:
+        for item in _list(sub.get("relatedCryptographicAssets"), "relatedCryptographicAssets"):
             if isinstance(item, dict):
                 add(item.get("ref"))
     return refs
@@ -211,7 +232,7 @@ def _occurrences(c: dict[str, Any]) -> tuple[Occurrence, ...]:
     if not isinstance(evidence, dict):
         return ()
     out = []
-    for o in evidence.get("occurrences") or []:
+    for o in _list(evidence.get("occurrences"), "occurrences"):
         if isinstance(o, dict) and _str(o.get("location")):
             out.append(Occurrence(
                 location=o["location"],

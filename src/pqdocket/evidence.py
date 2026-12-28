@@ -14,8 +14,10 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .cbom import CbomError, load_cbom
+from .codeprint import fingerprint, git_head
 from .inventory import InventoryRecord, SourceDocument
 from .keymaterial import unread_keys
 from .models import Finding, ScanReport
@@ -72,6 +74,7 @@ class Context:
     left_by_operator: int = 0                 # files the operator's --exclude left out
     unspoken: list[str] = field(default_factory=list)  # code files no CBOM and no --cbom-covers speaks for
     covers: list[str] = field(default_factory=list)    # the operator's --cbom-covers patterns
+    code: dict[str, Any] = field(default_factory=dict)  # which code this is about (see codeprint)
     folder_cbom: bool = False                 # a CBOM was found in the folder but not given with --cbom
     unread: set[str] = field(default_factory=set)      # files a check could not read
     _cache: dict[str, list[Hit]] = field(default_factory=dict)
@@ -105,6 +108,13 @@ class Context:
 
     def findings(self, rule_ids: set[str]) -> list[Finding]:
         return [f for f in self.report.findings if f.rule_id in rule_ids]
+
+    @property
+    def base(self) -> Path:
+        return self.root if self.root.is_dir() else self.root.parent
+
+    def changed_since_start(self) -> bool:
+        return bool(self.code) and fingerprint(self.base, self.files) != self.code["fingerprint"]
 
     def rel(self, path: Path) -> str:
         return str(path.relative_to(self.root)) if self.root.is_dir() else path.name
@@ -140,7 +150,7 @@ def _is_own_output(path: Path) -> bool:
         if path.stat().st_size > MAX_MARKER_BYTES:
             return False
         data = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     if not isinstance(data, dict):
         return False
@@ -233,6 +243,7 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
             if path in extra_cboms:
                 raise
             errors.append(str(exc))
+            left_out.append(f"{path.name} (looks like a CBOM but can't be read as one)")
             continue
         excluded.add(path.resolve())
         if any(t.startswith("pqdocket") for t in source.tools):
@@ -253,6 +264,11 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
     excluded |= {p.resolve() for p in files if p.suffix.lower() in (".json", ".html", ".htm")
                  and p.resolve() not in excluded and is_record_file(p)}
     files = [p for p in files if p.resolve() not in excluded]
+    base = root if root.is_dir() else root.parent
+    code_id = {"fingerprint": fingerprint(base, files), "files": len(files), "git_head": git_head(root),
+               "left_out": sorted(p.relative_to(base).as_posix() for p in excluded - by_operator
+                                  if p.is_relative_to(base)),
+               "exclude": list(exclude_globs or [])}
 
     # Build files, manifests and key files get the full crypto rules too, not just their own patterns.
     include = frozenset(p.resolve() for p in files if p.suffix.lower() not in EXTENSIONS and (
@@ -271,7 +287,6 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
         else:
             uncovered.append(str(p.relative_to(root)) if root.is_dir() else p.name)
 
-    base = root if root.is_dir() else root.parent
     code = {p.resolve() for p in files if p.suffix.lower() in CODE_SUFFIXES}
     known = {p.resolve() for p in files if p.suffix.lower() not in NON_CODE_SUFFIXES}
     usable, spoken = [], set[Path]()
@@ -285,12 +300,31 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
     ctx = Context(root, report, sources, records, usable, errors, files, uncovered, deps, non_code,
                   frozenset(excluded), left_by_operator=sum(p.is_relative_to(base) for p in by_operator),
                   unspoken=sorted(str(p.relative_to(base)) for p in code - spoken),
-                  covers=list(cbom_covers or []), folder_cbom=len(records) > len(given))
+                  covers=list(cbom_covers or []), code=code_id, folder_cbom=len(records) > len(given))
     for p in files:
         if p.resolve() in include or p.suffix.lower() in EXTENSIONS | KEY_FILE_SUFFIXES:
             uncovered += [f"{ctx.rel(p)}:{n} (a key or certificate that can't be read)"
                           for n in unread_keys(ctx.read_quietly(p))]
     return ctx
+
+
+def compare_code(code: Any, folder: Path) -> tuple[bool, str]:
+    """Is `folder` the code a signed verdict is about? Same walk, same files left out, same fingerprint."""
+    ok = isinstance(code, dict) and isinstance(code.get("fingerprint"), str) and all(
+        isinstance(code.get(k), list) and all(isinstance(x, str) for x in code[k]) for k in ("left_out", "exclude"))
+    if not ok:
+        return False, "this record doesn't say which code it is about (made by an older pqdocket)"
+    root = folder.expanduser().resolve()
+    if not root.exists():
+        return False, f"{folder} does not exist"
+    base = root if root.is_dir() else root.parent
+    skip = {(base / name).resolve() for name in code["left_out"]}
+    for pattern in code["exclude"] if root.is_dir() else []:
+        skip |= _matches(root, pattern)
+    files = [p for p in _walk(root)[0] if p.resolve() not in skip]
+    if fingerprint(base, files) == code["fingerprint"]:
+        return True, f"{folder} is exactly the code that was checked ({len(files)} files)"
+    return False, f"{folder} is not the code that was checked ({len(files)} files here, {code.get('files')} then)"
 
 
 def _files_named(base: Path, record: InventoryRecord) -> set[Path]:

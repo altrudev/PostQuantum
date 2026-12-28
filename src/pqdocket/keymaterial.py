@@ -189,8 +189,8 @@ def _children(data: bytes, start: int, end: int) -> list[tuple[int, int, int]]:
 
 def _oid(data: bytes, s: int, e: int) -> str:
     raw = data[s:e]
-    if not raw:
-        raise DerError("empty OID")
+    if not raw or len(raw) > 64:  # real ones are under 20 bytes; reading a huge one takes quadratic time
+        raise DerError("empty or oversized OID")
     parts, value = [], 0
     for b in raw:
         value = (value << 7) | (b & 0x7F)
