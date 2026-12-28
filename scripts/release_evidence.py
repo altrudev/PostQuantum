@@ -32,7 +32,8 @@ LIMITATIONS = [
     "Lexical discovery only; findings do not establish runtime use.",
     "Test results cover the fixtures in the repository at this commit, not all real-world code.",
     ("Built on the maintainer's machine with scripts/release.sh, not in hosted CI. Artifact hashes are "
-     "listed here and in SHA256SUMS; releases are not yet signed (planned with signed records, R4)."),
+     "listed here and in SHA256SUMS; when the release is signed, release-signature.json covers this "
+     "file and the packages."),
 ]
 
 
