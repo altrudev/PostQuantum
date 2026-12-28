@@ -120,7 +120,9 @@
             "files",
             "git_head",
             "left_out",
-            "exclude"
+            "exclude",
+            "dependency_folders",
+            "too_large"
           ],
           "properties": {
             "fingerprint": {
@@ -145,6 +147,18 @@
               }
             },
             "exclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "dependency_folders": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "too_large": {
               "type": "array",
               "items": {
                 "type": "string"

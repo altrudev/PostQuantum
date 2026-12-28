@@ -71,12 +71,12 @@ def test_any_change_is_noticed(tmp_path: Path, change: str) -> None:
     assert not compare_code(code, copy)[0]
 
 
-def test_left_out_files_are_named_and_not_part_of_it(tmp_path: Path) -> None:
+def test_excluded_files_are_named_and_still_part_of_the_code(tmp_path: Path) -> None:
     root = _project(tmp_path / "app")
     code = _code(root, exclude_globs=["src/**"])
-    assert code["exclude"] == ["src/**"] and code["files"] == 2
+    assert code["exclude"] == ["src/**"] and code["files"] == 3
     (root / "src" / "b.py").write_text("changed\n", encoding="utf-8")
-    assert compare_code(code, root)[0]
+    assert not compare_code(code, root)[0]
 
 
 def test_a_file_changing_during_the_check_stops_it(tmp_path: Path) -> None:
@@ -131,7 +131,7 @@ def test_signed_record_names_its_code_and_hides_local_paths(
     assert "private-place" not in bundle and '"signed_from":"check"' in bundle
     capsys.readouterr()
     assert main(["verify", str(page), "--code", str(root)]) == 0  # the outputs in the folder don't disturb it
-    assert "exactly the code that was checked" in capsys.readouterr().out
+    assert "are the ones that were checked" in capsys.readouterr().out
     (root / "a.py").write_text("ECDH()\n", encoding="utf-8")
     assert main(["verify", str(page), "--code", str(root)]) == 1
     assert "NOT VALID FOR THIS FOLDER" in capsys.readouterr().out

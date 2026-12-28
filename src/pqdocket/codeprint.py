@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Which code a verdict is about: one fingerprint over the path and content of every file in scope.
+"""Which code a verdict is about: one fingerprint over every file in the folder.
 
-Fingerprint: SHA-256 of b"pqdocket-code-v1\\n", then for each file, sorted by path bytes,
-its path (with "/"), a zero byte, the lowercase hex SHA-256 of its content, and b"\\n".
+Fingerprint: SHA-256 of b"pqdocket-code-v1\\n", then one row per entry, sorted by path bytes: the path
+(with "/"), a zero byte, a value and b"\\n". The value is the lowercase hex SHA-256 of a file's content;
+"link " and the hex SHA-256 of its target for a symlink; "size " and the size for a file past the limits
+below; "special" for anything else. Files left out of the check with --exclude are included.
 """
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import hashlib
 import os
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 DOMAIN = b"pqdocket-code-v1\n"
@@ -17,23 +20,59 @@ COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 REF = re.compile(r"refs/[A-Za-z0-9._/@+-]{1,200}")
 
 
-def _content(path: Path) -> str:
-    h = hashlib.sha256()
-    try:
-        with path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                h.update(chunk)
-    except OSError:
-        return "unreadable"  # never equal to a real hash, so it can't match a readable copy
-    return h.hexdigest()
+MAX_FILE = 1 << 30   # larger files, and files past MAX_TOTAL, are compared by size only, and named
+MAX_TOTAL = 4 << 30
 
 
-def fingerprint(base: Path, files: Iterable[Path]) -> str:
-    rows = sorted((os.fsencode(p.relative_to(base).as_posix()), _content(p)) for p in files)
-    h = hashlib.sha256(DOMAIN)
-    for name, digest in rows:
-        h.update(name + b"\0" + digest.encode() + b"\n")
-    return h.hexdigest()
+@dataclass(frozen=True)
+class Print:
+    fingerprint: str
+    too_large: list[str]
+    unreadable: list[str]
+
+
+def fingerprint(base: Path, files: Iterable[Path], links: Iterable[Path] = ()) -> Print:
+    rows, too_large, unreadable, budget = [], list[str](), list[str](), MAX_TOTAL
+    for path in sorted(files, key=lambda p: os.fsencode(p.relative_to(base).as_posix())):
+        name = path.relative_to(base).as_posix()
+        try:
+            size = path.stat().st_size
+            if size > MAX_FILE or size > budget:
+                too_large.append(name)
+                value = f"size {size}"
+            else:
+                budget -= size
+                h = hashlib.sha256()
+                with path.open("rb") as fh:
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(chunk)
+                value = h.hexdigest()
+        except OSError:
+            unreadable.append(name)
+            value = "unreadable"
+        rows.append((os.fsencode(name), value))
+    for path in links:
+        try:
+            value = "link " + hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+        except OSError:
+            value = "special"
+        rows.append((os.fsencode(path.relative_to(base).as_posix()), value))
+    total = hashlib.sha256(DOMAIN)
+    for raw, value in sorted(rows):
+        total.update(raw + b"\0" + value.encode() + b"\n")
+    return Print(total.hexdigest(), too_large, unreadable)
+
+
+def snapshot(files: Iterable[Path]) -> dict[Path, tuple[int, ...] | None]:
+    """Size, times and inode of each file: cheap to take again, to notice a change during a check."""
+    out: dict[Path, tuple[int, ...] | None] = {}
+    for path in files:
+        try:
+            st = path.stat()
+            out[path] = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+        except OSError:
+            out[path] = None
+    return out
 
 
 def git_head(root: Path) -> str | None:

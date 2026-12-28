@@ -20,10 +20,25 @@ MAX_FILE_BYTES = 2_000_000
 # Files picked by name or as key material, scanned whatever their extension.
 KEY_FILE_SUFFIXES = {".pem", ".key", ".crt", ".cer", ".der", ".pub", ".asc", ".csr", ".p8"}
 KEY_FILE_NAMES = {"authorized_keys", "known_hosts", "id_rsa", "id_ecdsa", "id_dsa", "id_ed25519"}
-BUILD_FILE = re.compile(r"^(?:Dockerfile.*|Containerfile|Makefile|.*\.mk|\.env.*|.*\.service|Procfile|"
+BUILD_FILE = re.compile(r"^(?:Dockerfile.*|Containerfile|Makefile|.*\.mk|\.env.*|.*\.service|Procfile|CMakeLists\.txt|.*\.cmake|"
                         r".*\.sh|.*\.conf|.*\.ya?ml|Jenkinsfile|Vagrantfile)$", re.IGNORECASE)
 ENV_FILE = re.compile(r"^\.env(?:\..*)?$|.*\.env$", re.IGNORECASE)
 ENV_LINE = re.compile(r"^(\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*[=:])")
+
+
+LONG_TEXT = re.compile(r"[A-Za-z0-9+/=]{40,}")  # may be key bytes: never shown
+CODING = re.compile(r"coding[:=]\s*([-\w.]+)")
+PLAIN_CODINGS = re.compile(r"(?i)(?:utf[-_]?8(?:[-_]sig)?|(?:us[-_]?)?ascii|latin[-_]?1|iso[-_]8859[-_]\d+|"
+                           r"(?:cp|windows[-_]?)125\d|koi8[-_][ru]|euc[-_]\w+)$")
+
+
+def _not_plain_text(content: str) -> bool:
+    """Bytes that decode as UTF-8 but mean something else: UTF-16 without a mark, or a declared
+    encoding (such as UTF-7) in which letters are written differently."""
+    if "\0" in content:
+        return True
+    declared = CODING.search("\n".join(content[:400].splitlines()[:2]))
+    return bool(declared and not PLAIN_CODINGS.match(declared.group(1)))
 
 
 def wanted(path: Path) -> bool:
@@ -37,7 +52,7 @@ def _excerpt(path: Path, line: str) -> str:
     if ENV_FILE.match(path.name):
         m = ENV_LINE.match(line)
         return (m.group(1).strip() + " <value hidden>") if m else "<.env line hidden>"
-    return line.strip()[:300]
+    return LONG_TEXT.sub("<long text hidden>", line.strip())[:300]
 
 
 SCHEMA_VERSION = "1.1.0"
@@ -75,17 +90,19 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
     root = Path(target).expanduser().resolve()
     if not root.exists():
         raise FileNotFoundError(f"Target does not exist: {root}")
-    summary, findings = ScanSummary(), list[Finding]()
+    summary, findings, skipped = ScanSummary(), list[Finding](), list[str]()
     candidates, summary.files_not_scanned = _candidates(
         root, frozenset(p.resolve() for p in exclude), frozenset(p.resolve() for p in include), skip_dirs)
     for path in candidates:
         try:
             if path.stat().st_size > MAX_FILE_BYTES:
                 summary.files_skipped += 1
+                skipped.append(f"{path.relative_to(root) if root.is_dir() else path.name} (larger than 2 MB)")
                 continue
             raw = path.read_bytes()
         except OSError:
             summary.files_skipped += 1
+            skipped.append(f"{path.relative_to(root) if root.is_dir() else path.name} (not readable)")
             continue
         relative = str(path.relative_to(root)) if root.is_dir() else path.name
         digest = hashlib.sha256(raw).hexdigest()
@@ -98,7 +115,10 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
         try:
             content = raw.decode("utf-8")
         except UnicodeDecodeError:  # any other binary file is skipped
+            content = "\0"
+        if _not_plain_text(content):
             summary.files_skipped += 1
+            skipped.append(f"{relative} (not plain text)")
             continue
         summary.files_scanned += 1
         facts, covered = pem_facts(content)
@@ -117,7 +137,7 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
         summary.by_severity[finding.severity] = summary.by_severity.get(finding.severity, 0) + 1
     summary.findings = len(findings)
     return ScanReport(SCHEMA_VERSION, {"name": "pqdocket", "version": __version__},
-                      utc_now(), str(root), summary, findings)
+                      utc_now(), str(root), summary, findings, skipped)
 
 
 def _key_finding(fact: KeyFact, relative: str, digest: str) -> Finding:

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Lexical indicators only: matches do not prove runtime use."""
 import re
+import unicodedata
 from dataclasses import dataclass
 
 
@@ -38,6 +39,7 @@ RULES = (
          "ECDSA relies on elliptic-curve discrete logarithms.",
          "Inventory signing, certificate, JWT, code-signing, and identity use."),
     Rule("PQC-KEYEX-002", "ECDH reference", re.compile(r"(?i:(?<![A-Za-z0-9])ECDHE?(?![A-Za-z0-9]))|(?<=[a-z])ECDHE?(?=[A-Z][a-z]|[^A-Za-z]|$)"
+                    r"|(?<![A-Za-z0-9])ecdhe?(?=[A-Z])|(?<=[a-z])X(?:25519|448)(?![0-9])|(?i:\becies\b)|(?<=_)25519(?=_)"
                     r"|(?<![A-Za-z0-9])ECDHE?(?=[A-Z][a-z])|(?i:EC[-_]?Diffie[-_ ]?Hellman)"
                     r"|(?i:(?<![A-Za-z0-9])X(?:25519|448)(?![0-9]|[-_]?(?:ML-?KEM|Kyber)))"
                     r"|(?i:\bcurve25519-sha256\b)|Curve25519\.KeyAgreement|[\"']XDH[\"']"
@@ -48,7 +50,9 @@ RULES = (
          "requirements."),
     Rule("PQC-KEYEX-003", "Finite-field Diffie-Hellman reference",
          re.compile(r"(?i:(?<!EC)(?<!EC[-_])Diffie[-_ ]?Hellman|\bffdhe(?:2048|3072|4096|6144|8192)\b"
-                    r"|\bdh\.generate_parameters\b)|(?<![A-Za-z0-9])DHE?(?![A-Za-z0-9])"),
+                    r"|\bdh\.generate_parameters\b|\bDHParameterNumbers\b|(?<![A-Za-z0-9])EVP_PKEY_DHX?(?![A-Za-z0-9])"
+                    r"|getInstance\(\s*[\"']DH[\"'])|(?<![A-Za-z0-9])DHE(?![A-Za-z0-9])|(?<![A-Za-z0-9])TLS_DH_"
+                    r"|(?<![A-Za-z0-9])DH(?:_(?:compute|generate|new|get|set|check|free|size)|-(?:RSA|DSS))(?![a-z])"),
          "key_establishment", "DH", SHOR, "high",
          "Finite-field Diffie-Hellman relies on discrete logarithms and is quantum-vulnerable.",
          "Trace negotiated groups and key exchange; plan ML-KEM or hybrid replacement."),
@@ -60,8 +64,10 @@ RULES = (
          "A named classical curve indicates ECDH or ECDSA, both quantum-vulnerable.",
          "Determine whether the curve is used for key establishment or signatures."),
     Rule("PQC-KEYEX-004", "Key agreement call",
-         re.compile(r"(?<![A-Za-z0-9])KeyAgreement(?![a-z])|\b(?:EVP_PKEY|openssl_pkey)_derive(?![A-Za-z0-9])"
-                    r"|(?i:\bWireGuard\b)"),
+         re.compile(r"(?<![A-Za-z0-9])KeyAgreement(?![A-Za-z])|\b(?:EVP_PKEY|openssl_pkey)_derive(?![A-Za-z0-9])"
+                    r"|(?<![A-Za-z0-9_])DH(?![A-Za-z0-9_])|(?<=[a-z])DH(?![A-Za-z0-9_])|\bEC_POINT_mul\b"
+                    r"|(?<![A-Za-z0-9])(?:MQV|ECMQV|SM2)(?![A-Za-z0-9])|\bpkeyutl\b.{0,512}-derive\b"
+                    r"|(?i:\bWireGuard\b|\belgamal\b)"),
          "public_key", "Key agreement", SHOR, "high",
          "A key-agreement call or product; almost all are classical, but the algorithm is not on this line.",
          "Find which algorithm the call uses; plan ML-KEM or a hybrid if it is DH, ECDH or X25519."),
@@ -147,4 +153,6 @@ RULES = (
 
 
 def rules_for_line(line: str) -> list[Rule]:
+    if not line.isascii():  # full-width and other look-alike forms that languages read as plain letters
+        line = unicodedata.normalize("NFKC", line)
     return [rule for rule in RULES if rule.pattern.search(line)]

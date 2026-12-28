@@ -68,10 +68,13 @@ SSH_TYPES = {
     "sk-ssh-ed25519@openssh.com": ("Ed25519 (security key)", "signature", SHOR),
     "sk-ecdsa-sha2-nistp256@openssh.com": ("ECDSA P-256 (security key)", "signature", SHOR),
 }
+SSH_BLOB = re.compile(r"(?:" + "|".join(re.escape(t) for t in SSH_TYPES) + r") AAAA[0-9A-Za-z+/=]*")
 SSH_LINE = re.compile(r"(?:^|\s)(" + "|".join(re.escape(t) for t in SSH_TYPES) + r") AAAA[0-9A-Za-z+/]")
 
 PEM_BEGIN = re.compile(r"-----BEGIN ([A-Z0-9 .]+)-----")
 PEM_END = re.compile(r"-----END ([A-Z0-9 .]+)-----")
+PEM_HEADER = re.compile(r"\s*[A-Za-z][A-Za-z0-9-]*: ")
+BASE64_ONLY = re.compile(r"[A-Za-z0-9+/=]+")
 MAX_PEM_LINES = 2000  # a PEM block longer than this (about 120 KB) is not a key or certificate
 
 
@@ -80,7 +83,7 @@ def pem_blocks(lines: list[str]) -> Iterator[tuple[int, int, str, str]]:
 
     Linear in the number of lines, so a file full of unterminated BEGIN lines cannot stall a scan.
     """
-    start, label, body = 0, "", list[str]()
+    start, label, body, headers = 0, "", list[str](), False
     for number, line in enumerate(lines, 1):
         inline, begin = _inline_blocks(line)
         for name, text in inline:
@@ -89,7 +92,7 @@ def pem_blocks(lines: list[str]) -> Iterator[tuple[int, int, str, str]]:
             start = 0
             continue
         if begin:
-            start, label, body = number, begin.group(1).strip(), []
+            start, label, body, headers = number, begin.group(1).strip(), [], True
             continue
         if not start:
             continue
@@ -99,7 +102,10 @@ def pem_blocks(lines: list[str]) -> Iterator[tuple[int, int, str, str]]:
             start = 0
         elif len(body) > MAX_PEM_LINES:
             start = 0
-        elif line.strip() and ":" not in line:  # skip RFC 1421 headers such as Proc-Type
+        elif headers and PEM_HEADER.match(line):  # RFC 1421 headers such as Proc-Type, only before the key
+            continue
+        elif line.strip():
+            headers = False
             body.append(line.strip())
 
 
@@ -232,6 +238,8 @@ def parse_der(label: str, data: bytes) -> list[tuple[str, str, tuple[str, str, s
     tag, s, e = _tlv(data, 0)
     if tag != 0x30:
         raise DerError("not a SEQUENCE")
+    if e != len(data) and not label.startswith("TRUSTED"):  # OpenSSL's trusted form adds data at the end
+        raise DerError("something follows the key or certificate")
     top = _children(data, s, e)
     facts: list[tuple[str, str, tuple[str, str, str] | None]] = []
     if label in ("CERTIFICATE", "TRUSTED CERTIFICATE", "X509 CERTIFICATE", "CERTIFICATE REQUEST",
@@ -331,9 +339,14 @@ def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
     unread: set[int] = set()
     lines = text.splitlines()
     for first, last, label, body in pem_blocks(lines):
-        covered.update(range(first, last + 1))
+        # Only the marker lines and pure key bytes are kept from the rules. Anything else between two
+        # markers is checked like any other line, or code could hide there.
+        covered.update(n for n in range(first, last + 1)
+                       if n in (first, last) or BASE64_ONLY.fullmatch(lines[n - 1].strip()))
         if label in FIXED_LABELS:
             facts.append(_fact(first, "key", label, FIXED_LABELS[label]))
+            if not _is_der(body):
+                unread.add(first)
             continue
         try:
             der = base64.b64decode(body, validate=True)
@@ -361,19 +374,32 @@ def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
             in_block = False
             continue
         stripped = line.strip()
-        base64_line = re.fullmatch(r"[A-Za-z0-9+/=]+", stripped) is not None
-        if PEM_BEGIN.search(line) or (in_block and base64_line) or (base64_line and len(stripped) >= 40):
+        if PEM_BEGIN.search(line) or (in_block and BASE64_ONLY.fullmatch(stripped)):
             if PEM_BEGIN.search(line):
                 in_block = True
                 unread.add(number)
             covered.add(number)
             continue
         in_block = False
-        ssh = SSH_LINE.search(line)
-        if ssh:
-            covered.add(number)
+        for ssh in SSH_LINE.finditer(line):
             facts.append(_fact(number, "key", "", SSH_TYPES[ssh.group(1)], ssh.group(1)))
     return facts, covered, unread
+
+
+def _is_der(body: str) -> bool:
+    """One whole DER sequence. Encrypted old-style keys aren't, so they count as not read."""
+    try:
+        data = base64.b64decode(body, validate=True)
+        tag, _, end = _tlv(data, 0)
+    except (binascii.Error, ValueError):
+        return False
+    return tag == 0x30 and end == len(data)
+
+
+def der_unread(raw: bytes) -> bool:
+    """A binary key or certificate with some part that wasn't recognised."""
+    return raw.startswith(b"\x30") and not any(
+        _der_read(1, label, raw)[1] for label in ("CERTIFICATE", "PUBLIC KEY", "PRIVATE KEY"))
 
 
 def _der_read(line: int, label: str, der: bytes) -> tuple[list[KeyFact], bool]:
@@ -402,10 +428,12 @@ def der_file_facts(raw: bytes) -> list[KeyFact]:
 
 
 def iter_lines_outside(text: str, covered: set[int]) -> Iterator[tuple[int, str]]:
+    """Every line for the rules, without key bytes: code beside a key is still checked."""
     for number, line in enumerate(text.splitlines(), 1):
-        if number not in covered:
+        if number in covered:
+            if "-----BEGIN " not in line and "-----END " not in line:
+                continue
+            line = _beside_blocks(line)
+        line = SSH_BLOB.sub(" ", line)
+        if line.strip():
             yield number, line
-        elif "-----BEGIN " in line or "-----END " in line:
-            beside = _beside_blocks(line)
-            if beside.strip():
-                yield number, beside

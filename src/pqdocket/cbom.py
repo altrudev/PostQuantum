@@ -36,11 +36,11 @@ class CbomError(ValueError):
 def load_cbom(path: str | Path) -> tuple[SourceDocument, list[InventoryRecord]]:
     p = Path(path)
     try:
+        if p.stat().st_size > MAX_CBOM_BYTES:
+            raise CbomError(f"{p}: larger than {MAX_CBOM_BYTES // 1_000_000} MB")
         raw = p.read_bytes()
     except OSError as exc:
         raise CbomError(f"{p}: cannot read file ({exc.strerror or exc})") from exc
-    if len(raw) > MAX_CBOM_BYTES:
-        raise CbomError(f"{p}: larger than {MAX_CBOM_BYTES // 1_000_000} MB")
     try:
         doc = json.loads(raw)
     except (ValueError, RecursionError) as exc:

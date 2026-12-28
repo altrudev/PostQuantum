@@ -25,6 +25,7 @@ from .models import utc_now
 
 CLAIMS_FILE = "pqdocket-claims.json"
 CLAIMS_VERSION = "1.0.0"
+MAX_CLAIMS_BYTES = 5_000_000
 VERDICTS_VERSION = "1.1.0"
 VERDICTS = ("verified", "partial", "unknown", "not_compliant")
 LABELS = {"verified": "Verified", "partial": "Partly shown", "unknown": "Unknown",
@@ -102,10 +103,16 @@ def propose(ctx: Context) -> list[Claim]:
 # ---------------------------------------------------------------- claims file
 
 def load_claims(path: Path) -> list[Claim]:
+    if path.is_symlink():
+        raise ClaimError(f"{path} is a symlink; pqdocket won't read or write a claims file through one")
     if not path.exists():
         return []
     try:
+        if path.stat().st_size > MAX_CLAIMS_BYTES:
+            raise ClaimError(f"{path} is too large to be a claims file")
         data = json.loads(path.read_text("utf-8"))
+        if set(data) - {"pqdocket_claims_version", "note", "claims"}:
+            raise ValueError("it holds something other than claims")
         claims = [Claim(**c) for c in data["claims"]]
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         raise ClaimError(f"{path}: not a valid pqdocket claims file ({exc})") from exc
@@ -132,6 +139,8 @@ def load_claims(path: Path) -> list[Claim]:
 
 
 def save_claims(path: Path, claims: list[Claim]) -> None:
+    if path.is_symlink():
+        raise ClaimError(f"{path} is a symlink; pqdocket won't read or write a claims file through one")
     data = {"pqdocket_claims_version": CLAIMS_VERSION,
             "note": "Claims pqdocket checks. Set \"enabled\": false to turn one off; it is then listed as not "
                     "checked. The wording is pqdocket's own: changing \"statement\" has no effect.",
@@ -209,7 +218,9 @@ def _scope_note(ctx: Context) -> str:
     note = (f"Scope: {s.files_scanned} files read in {ctx.root.name or ctx.root} at evaluation time; "
             "does not cover the internals of dependencies, runtime configuration or deployed services.")
     if ctx.non_code:
-        note += f" {ctx.non_code} documentation, image or licence files were not read."
+        names = ", ".join(ctx.non_code[:10]) + (f" and {len(ctx.non_code) - 10} more" if len(ctx.non_code) > 10 else "")
+        note += (f" {len(ctx.non_code)} documentation, image or licence file(s) were searched for keys but not read "
+                 f"for algorithm names: {names}.")
     if ctx.dependency_dirs:
         note += f" Dependency folders not read: {', '.join(ctx.dependency_dirs)}."
     if ctx.records:
@@ -236,12 +247,11 @@ def _rel(root: Path, path: Path) -> str:
 
 
 def _coverage_gap(ctx: Context) -> dict[str, str] | None:
-    s = ctx.report.summary
     if not ctx.coverage_gaps:
         return None
     gaps = ctx.gaps
     examples = "; ".join(gaps[:3]) + (" ..." if len(gaps) > 3 else "")
-    return {"what": f"{s.files_skipped + len(gaps)} item(s) nothing read"
+    return {"what": f"{len(gaps)} item(s) nothing read"
                     f"{f': {examples}' if examples else ''}",
             "next_step": "Cover them with a CBOM from " + CBOM_TOOLS + ", or confirm they hold no cryptography"}
 
@@ -289,11 +299,11 @@ def _no_classical_ke(claim: Claim, ctx: Context) -> Verdict:
     imported = [(r, record_ke(r)) for r in ctx.records]
     certain = _unique(_ke_findings(ctx, True)
                + [Hit(record_location(r), f"{r.name} (CBOM)") for r, ke in imported if ke is True]
-               + [h for h in keys + builds if h.certain])
+               + [h for h in keys + builds + ctx.doc_keys if h.certain])
     taken = {h.location for h in certain}
     possible = _unique([h for h in _ke_findings(ctx, False)
                 + [Hit(record_location(r), f"{r.name} (CBOM)", False) for r, ke in imported if ke is False]
-                + [h for h in keys + builds if not h.certain] if h.location not in taken])
+                + [h for h in keys + builds + ctx.doc_keys if not h.certain] if h.location not in taken])
     if certain:
         v.verdict = "not_compliant"
         v.headline = f"Classical key establishment found in {len(certain)} place(s)"
@@ -324,6 +334,10 @@ def _no_classical_ke(claim: Claim, ctx: Context) -> Verdict:
         v.headline = "No classical key establishment, confirmed by scan, CBOM and disproof checks"
         if ctx.left_by_operator:
             v.headline += f", leaving out {ctx.left_by_operator} file(s) by --exclude"
+        if ctx.covers:
+            v.headline += ", and your statement of what the CBOM tool read"
+        if ctx.dependency_dirs:
+            v.headline += f"; {len(ctx.dependency_dirs)} dependency folder(s) not read"
     return v
 
 
@@ -434,7 +448,7 @@ def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
         raise ClaimError("files changed while they were being checked; run the check again")
     s = ctx.report.summary
     counts = {k: sum(v.verdict == k for v in verdicts) for k in VERDICTS}
-    return {
+    out: dict[str, Any] = _plain({
         "schema_version": VERDICTS_VERSION,
         "tool": {"name": "pqdocket", "version": __version__},
         "evaluated_at": utc_now(),
@@ -452,4 +466,14 @@ def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
         },
         "summary": counts,
         "verdicts": [asdict(v) for v in verdicts],
-    }
+    })
+    return out
+
+
+def _plain(value: Any) -> Any:
+    """File names that aren't valid text would stop the verdicts from being saved or signed: spell them out."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode("utf-8")
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    return [_plain(v) for v in value] if isinstance(value, (list, tuple)) else value

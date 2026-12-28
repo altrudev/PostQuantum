@@ -104,6 +104,10 @@
     const code = inputs.code && typeof inputs.code === "object" ? inputs.code : null;
     row("Code fingerprint", code ? `${code.fingerprint} (${code.files} files)` : "not recorded (older pqdocket)");
     if (code && code.git_head) row("Git commit", `${code.git_head} (what the folder said, not checked)`);
+    const listed = (k) => (code && Array.isArray(code[k]) ? code[k].map(String).join(", ") : "");
+    if (listed("exclude")) row("Left out by --exclude", listed("exclude"));
+    if (listed("dependency_folders")) row("Dependency folders not read", listed("dependency_folders"));
+    if (listed("too_large")) row("Too large to read", listed("too_large"));
     if (v.signed_from === "file") row("Signed from", "a saved verdicts file, which could have been edited after the check");
     const box = $("verdicts");
     const list = Array.isArray(v.verdicts) ? v.verdicts : [];
