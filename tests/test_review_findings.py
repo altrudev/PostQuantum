@@ -95,6 +95,10 @@ HIDING: dict[str, dict[str, str | bytes]] = {
                            + "\n# -----END DSA PRIVATE KEY-----\n"},
     "words in a one-line fake key": {"g.json": '{"k": "-----BEGIN DSA PRIVATE KEY-----\\nMIIALAAA\\nX25519\\nsecp256r1\\n'
                                                + "A" * 41 + '\\n-----END DSA PRIVATE KEY-----"}'},
+    "name on the last line": {"g.conf": "# -----BEGIN DSA PRIVATE KEY-----\nMIIAGAAA" + "A" * 24
+                              + "\nX25519AA\n# -----END DSA PRIVATE KEY-----\n"},
+    "words padded to full lines": {"g.conf": "# -----BEGIN DSA PRIVATE KEY-----\nMIIALAAA" + "A" * 24 + "\n/opt/x25519/"
+                                   + "a" * 20 + "\n# -----END DSA PRIVATE KEY-----\n"},
     "path in an ssh key": {"k.conf": "run ssh-ed25519 AAAA/x25519/keygen\n"},
     "ssh key in a large image": {"s.png": b"ssh-rsa AAAAB3NzaC1yc2E" + b"\0" * 2_100_000},
     "full-width letters": {"kx.py": "k = \uff25\uff23\uff24\uff28()\n"},
@@ -307,18 +311,21 @@ def test_claims_note_is_text(tmp_path: Path) -> None:
 
 # ---- third round
 
-def test_real_keys_are_read_without_false_gaps(tmp_path: Path) -> None:
-    import subprocess
+@pytest.mark.parametrize("one_line", [False, True])
+def test_real_looking_keys_raise_no_alarm(one_line: bool) -> None:
+    """Fixed random bodies of post-quantum key size: letters in key bytes are not names."""
+    import random
 
     from pqdocket.keymaterial import unread_keys
-    from pqdocket.record import RecordError, openssl
-    try:
-        exe = openssl()
-    except RecordError:
-        pytest.skip("needs OpenSSL 3.5+")
-    for alg in ("ED25519", "ML-DSA-65", "ML-KEM-768", "X25519", "EC -pkeyopt ec_paramgen_curve:P-256"):
-        pem = subprocess.run([exe, "genpkey", "-algorithm", *alg.split()], capture_output=True, text=True, check=True).stdout
-        assert unread_keys(pem) == [] or "DH" in pem, alg  # a stray "/DH/" is possible, one key in thousands
+    rng, alarms = random.Random(20261228), 0
+    for _ in range(300):
+        inner = rng.randbytes(4032)
+        der = bytes.fromhex("30820fd2020100300b06096086480165030403120482") + len(inner).to_bytes(2, "big") + inner
+        body = base64.b64encode(der[:2] + (len(der) - 4).to_bytes(2, "big") + der[4:]).decode()
+        pem = "\n".join(["-----BEGIN PRIVATE KEY-----", *(body[i:i + 64] for i in range(0, len(body), 64)),
+                         "-----END PRIVATE KEY-----"])
+        alarms += bool(unread_keys(json.dumps({"k": pem}) if one_line else pem))
+    assert alarms <= 1
 
 
 def test_a_project_with_a_submodule_can_be_verified(tmp_path: Path) -> None:

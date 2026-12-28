@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .rules import rules_for_line
+from .rules import RULES, rules_for_line
 
 SHOR = "vulnerable_to_large_scale_shor"
 PQC = "standardized_pqc_candidate"
@@ -154,18 +154,41 @@ def _beside_blocks(line: str) -> str:
     return " ".join(keep)
 
 
-def _names_key_exchange(text: str) -> bool:
-    """Something in would-be key bytes reads as a key-exchange name. Real keys almost never do (a stray
-    "/DH/" at worst), so it is named as not read rather than trusted."""
+def _key_exchange_rules(text: str) -> bool:
     return any(r.quantum_relevance == SHOR and r.category in ("key_establishment", "public_key")
                for r in rules_for_line(text))
 
 
-def _without_marks(line: str) -> str:
-    line = PEM_MARK.sub(" ", line)
-    for mark in ("\\\\n", "\\\\r", "\\n", "\\r"):
-        line = line.replace(mark, " ")
-    return line
+def _whole_word_key_exchange(line: str) -> bool:
+    """A piece of the line between "/", "+" and "=" that is nothing but a key-exchange name, such as
+    X25519 or secp256r1. Letters inside a longer piece are left alone: random key bytes spell "DH" or
+    "RSA" somewhere in about one post-quantum key in fifty."""
+    line = line.strip()
+    return any((len(word) > 2 or word == line) and any(
+        r.quantum_relevance == SHOR and r.category in ("key_establishment", "public_key") and r.pattern.fullmatch(word)
+        for r in RULES) for word in re.split(r"[/+=\s]+", line) if word)
+
+
+def _live_text(lines: list[str]) -> bool:
+    """Could the lines of a key block be something else? A real key has lines of one length, only the
+    last one shorter, and no line that holds a key-exchange name as a word."""
+    lines = [x.strip() for x in lines if x.strip()]
+    if not lines:
+        return False
+    width = len(lines[0])
+    if any(len(x) != width for x in lines[:-1]) or len(lines[-1]) > width:
+        return True
+    return any(map(_whole_word_key_exchange, lines)) or (len(lines) > 1 and _key_exchange_rules(lines[-1]))
+
+
+def _inline_bodies(line: str) -> list[list[str]]:
+    """The lines inside each one-line block, split where line breaks were escaped."""
+    out, pos, begun = [], 0, False
+    for mark in PEM_MARK.finditer(line):
+        if begun and mark.group(1) == "END":
+            out.append(re.split(r"\\{1,2}[nr]", line[pos:mark.start()]))
+        pos, begun = mark.end(), mark.group(1) == "BEGIN"
+    return out
 
 
 def _stray_text(first: str, last: str) -> bool:
@@ -363,12 +386,14 @@ def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
     covered: set[int] = set()
     unread: set[int] = set()
     lines = text.splitlines()
-    looked: set[int] = set()  # each line once, however many blocks are on it
+    looked: set[int] = set()  # one-line blocks: each line once, however many are on it
     for first, last, label, body in pem_blocks(lines):
-        for n in range(first, last + 1):
-            if n not in looked and (first == last or first < n < last) and _names_key_exchange(_without_marks(lines[n - 1])):
-                unread.add(n)
-            looked.add(n)
+        if first == last:
+            if first not in looked and any(map(_live_text, _inline_bodies(lines[first - 1]))):
+                unread.add(first)
+            looked.add(first)
+        elif _live_text([x for x in lines[first:last - 1] if BASE64_ONLY.fullmatch(x.strip())]):
+            unread.add(first)
         # Only the marker lines and pure key bytes are kept from the rules. Anything else between two
         # markers is checked like any other line, or code could hide there.
         covered.update(n for n in range(first, last + 1)
@@ -413,7 +438,7 @@ def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
             covered.add(number)
             continue
         in_block = False
-        if any(_names_key_exchange(blob.group().split(" ", 1)[1]) for blob in SSH_BLOB.finditer(line)):
+        if any(_whole_word_key_exchange(blob.group().split(" ", 1)[1]) for blob in SSH_BLOB.finditer(line)):
             unread.add(number)
         for ssh in SSH_LINE.finditer(line):
             facts.append(_fact(number, "key", "", SSH_TYPES[ssh.group(1)], ssh.group(1)))
