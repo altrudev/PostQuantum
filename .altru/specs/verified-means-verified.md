@@ -1,5 +1,5 @@
 # Verified has to be earned
-Date: 2026-12-28   Size: Big   Status: built, waiting for review
+Date: 2026-12-28   Size: Big   Status: built, independently reviewed (3 rounds)
 
 ## Goal
 `pqdocket check` says Verified only when evidence the operator vouches for covers everything in scope.
@@ -10,7 +10,7 @@ Date: 2026-12-28   Size: Big   Status: built, waiting for review
 ## Acceptance checks
 - [x] tests/test_verified_meaning.py
 - [x] scripts/check.sh green
-- [ ] Independent review before merge
+- [x] Independent review before merge: 3 rounds, findings fixed with tests/test_review_findings.py
 
 ## Out of scope
 - Windows and macOS; signing releases.

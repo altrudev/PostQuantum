@@ -22,7 +22,8 @@ SHA-256 of a symlink's target, `size ` plus the size for files over 1 GB (or pas
 
 Not part of it, and named every time: files the check itself wrote (`left_out`) and the insides of
 dependency folders. A dependency folder that wasn't there at the check, or anything unreadable, is no
-match. The usual contents of `.git` and tool caches are not compared, which the answer says; anything that doesn't belong there is, hooks included. Line
+match. The usual contents of `.git` and tool caches are not compared, which the answer says; anything that doesn't belong there is, hooks included. So check, and
+compare, clean checkouts: hooks that Git LFS or a project's tools install in `.git` are not in a fresh clone. Line
 endings count, so compare checkouts made the same way. The Git commit shown is only what the folder's own
 `.git` said.
 

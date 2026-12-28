@@ -58,6 +58,7 @@ USUAL = {".git": {"", ".sample", ".lock", ".pack", ".idx", ".rev", ".graph", ".b
          "__pycache__": {".pyc", ".pyo"}, ".pytest_cache": {"", ".md", ".tag"},
          ".mypy_cache": {"", ".json", ".db", ".tag"}, ".ruff_cache": {"", ".tag"}}
 MAX_CACHE_LOOK = 200_000
+IMAGE_KEY = re.compile(rb"-----BEGIN |(?:ssh-(?:rsa|dss|ed25519|ed448)|ecdsa-sha2-nistp\d{3}) AAAA")
 MANIFEST = re.compile(r"^(?:requirements.*\.txt|pyproject\.toml|setup\.cfg|Pipfile|package\.json|"
                       r"go\.mod|Cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|.*\.csproj|Gemfile|"
                       r"composer\.json)$", re.IGNORECASE)
@@ -298,7 +299,10 @@ def _pattern(text: str) -> re.Pattern[str]:
                      "[" + re.escape(piece[1:-1]).replace(r"\-", "-") + "]")
                     if piece.startswith("[") and piece.endswith("]") and len(piece) > 2 else re.escape(piece))
         out += "(?:/.*)?" if last else "/"
-    return re.compile(out, re.DOTALL)
+    try:
+        return re.compile(out, re.DOTALL)
+    except re.error as exc:
+        raise ValueError(f"pattern {text!r} is not valid ({exc})") from exc
 
 
 def _matches(base: Path, files: list[Path], patterns: list[str]) -> set[Path]:
@@ -433,7 +437,7 @@ def _document(path: Path, name: str) -> tuple[list[Hit], list[str]]:
     except OSError:
         return [], []  # already named as not readable
     if image and len(raw) > MAX_TEXT_BYTES:
-        return [], [f"{name} (an image with a key marker in it)"] if b"-----BEGIN " in raw else []
+        return [], [f"{name} (an image with a key marker in it)"] if IMAGE_KEY.search(raw) else []
     text = raw.decode("utf-8", errors="replace")
     facts = pem_facts(text)[0] + der_file_facts(raw)
     bare = "".join(text.split()) if len(text) < 20_000 else ""
@@ -464,6 +468,11 @@ def code_ok(code: Any) -> bool:
         isinstance(code.get(k), list) and all(isinstance(x, str) for x in code[k]) for k in CODE_LISTS)
 
 
+def _spelled(name: str) -> str:
+    """A name the way a saved record spells it when it isn't valid text."""
+    return name.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def compare_code(code: Any, folder: Path) -> tuple[bool, str]:
     """Is `folder` the code a signed verdict is about? Links and files left out with --exclude count too.
 
@@ -476,12 +485,12 @@ def compare_code(code: Any, folder: Path) -> tuple[bool, str]:
         return False, f"{folder} does not exist"
     base = root if root.is_dir() else root.parent
     walk = _walk(root)
-    skip = {base / name for name in code["left_out"]}
-    files = [p for p in [*walk.files, *walk.odd] if p not in skip]
+    skip = set(code["left_out"])
+    files = [p for p in [*walk.files, *walk.odd] if _spelled(p.relative_to(base).as_posix()) not in skip]
     mark = fingerprint(base, files, walk.links)
     if walk.unreadable or mark.unreadable:
         return False, f"{folder} has parts that can't be read: {', '.join([*walk.unreadable, *mark.unreadable][:3])}"
-    new = sorted(set(walk.deps) - set(code["dependency_folders"]))
+    new = sorted({_spelled(d) for d in walk.deps} - set(code["dependency_folders"]))
     if new:
         return False, f"{folder} has dependency folders that weren't there when it was checked: {', '.join(new[:3])}"
     if mark.fingerprint != code["fingerprint"]:

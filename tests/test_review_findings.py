@@ -89,6 +89,14 @@ HIDING: dict[str, dict[str, str | bytes]] = {
     "utf-7 after a form feed": {"k.py": "#\f\f\n# coding: utf-7\nk = +AEUAQwBEAEg-()\n"},
     "namespaced svg script": {"k.svg": "<svg><s:script>ECDH()</s:script></svg>"},
     "scala saved as txt": {"k.scala.txt": KEX},
+    "words in a fake key": {"g.conf": "# -----BEGIN DSA PRIVATE KEY-----\nMIIALAAA\nX25519\nsecp256r1\n" + "A" * 41
+                            + "\n# -----END DSA PRIVATE KEY-----\n"},
+    "path in a fake key": {"k.sh": "# -----BEGIN DSA PRIVATE KEY-----\nMIIALAAA\n/opt/x25519/keygen\n" + "A" * 38
+                           + "\n# -----END DSA PRIVATE KEY-----\n"},
+    "words in a one-line fake key": {"g.json": '{"k": "-----BEGIN DSA PRIVATE KEY-----\\nMIIALAAA\\nX25519\\nsecp256r1\\n'
+                                               + "A" * 41 + '\\n-----END DSA PRIVATE KEY-----"}'},
+    "path in an ssh key": {"k.conf": "run ssh-ed25519 AAAA/x25519/keygen\n"},
+    "ssh key in a large image": {"s.png": b"ssh-rsa AAAAB3NzaC1yc2E" + b"\0" * 2_100_000},
     "full-width letters": {"kx.py": "k = \uff25\uff23\uff24\uff28()\n"},
 }
 
@@ -295,3 +303,34 @@ def test_patterns_stay_in_the_folder(tmp_path: Path, pattern: str) -> None:
 def test_claims_note_is_text(tmp_path: Path) -> None:
     root = _make(tmp_path / "app", {CLAIMS_FILE: '{"claims": [], "note": {"groups": "X25519"}}'})
     assert main(["check", str(root)]) == 2
+
+
+# ---- third round
+
+def test_real_keys_are_read_without_false_gaps(tmp_path: Path) -> None:
+    import subprocess
+
+    from pqdocket.keymaterial import unread_keys
+    from pqdocket.record import RecordError, openssl
+    try:
+        exe = openssl()
+    except RecordError:
+        pytest.skip("needs OpenSSL 3.5+")
+    for alg in ("ED25519", "ML-DSA-65", "ML-KEM-768", "X25519", "EC -pkeyopt ec_paramgen_curve:P-256"):
+        pem = subprocess.run([exe, "genpkey", "-algorithm", *alg.split()], capture_output=True, text=True, check=True).stdout
+        assert unread_keys(pem) == [] or "DH" in pem, alg  # a stray "/DH/" is possible, one key in thousands
+
+
+def test_a_project_with_a_submodule_can_be_verified(tmp_path: Path) -> None:
+    files: dict[str, str | bytes] = {".gitmodules": '[submodule "x"]\n\tpath = x\n', "x/.git": "gitdir: ../.git/modules/x\n"}
+    assert _verdict(tmp_path, files)["verdict"] == "verified"
+
+
+@pytest.mark.parametrize("pattern", ["[!]", "[z-a]"])
+def test_a_broken_pattern_is_explained_or_literal(tmp_path: Path, pattern: str) -> None:
+    assert main(["check", str(tmp_path), "--no-save", "--exclude", pattern]) in (0, 2)
+
+
+def test_odd_folder_names_still_match_themselves(tmp_path: Path) -> None:
+    root = _make(tmp_path / "app", {os.fsdecode(b"\xff/vendor/x.js"): "x\n"})
+    assert compare_code(_code(root), root)[0]

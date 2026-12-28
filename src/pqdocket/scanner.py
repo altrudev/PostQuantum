@@ -20,7 +20,7 @@ MAX_FILE_BYTES = 2_000_000
 # Files picked by name or as key material, scanned whatever their extension.
 KEY_FILE_SUFFIXES = {".pem", ".key", ".crt", ".cer", ".der", ".pub", ".asc", ".csr", ".p8"}
 KEY_FILE_NAMES = {"authorized_keys", "known_hosts", "id_rsa", "id_ecdsa", "id_dsa", "id_ed25519"}
-BUILD_FILE = re.compile(r"^(?:Dockerfile.*|Containerfile|Makefile|.*\.mk|\.env.*|.*\.service|Procfile|CMakeLists\.txt|.*\.cmake|"
+BUILD_FILE = re.compile(r"^(?:Dockerfile.*|Containerfile|Makefile|.*\.mk|\.env.*|.*\.service|Procfile|CMakeLists\.txt|\.gitmodules|.*\.cmake|"
                         r".*\.sh|.*\.conf|.*\.ya?ml|Jenkinsfile|Vagrantfile)$", re.IGNORECASE)
 ENV_FILE = re.compile(r"^\.env(?:\..*)?$|.*\.env$", re.IGNORECASE)
 ENV_LINE = re.compile(r"^(\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*[=:])")

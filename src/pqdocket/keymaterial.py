@@ -13,6 +13,8 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from .rules import rules_for_line
+
 SHOR = "vulnerable_to_large_scale_shor"
 PQC = "standardized_pqc_candidate"
 
@@ -150,6 +152,20 @@ def _beside_blocks(line: str) -> str:
     if not (after_begin and _only_key_bytes(line[pos:])):
         keep.append(line[pos:])
     return " ".join(keep)
+
+
+def _names_key_exchange(text: str) -> bool:
+    """Something in would-be key bytes reads as a key-exchange name. Real keys almost never do (a stray
+    "/DH/" at worst), so it is named as not read rather than trusted."""
+    return any(r.quantum_relevance == SHOR and r.category in ("key_establishment", "public_key")
+               for r in rules_for_line(text))
+
+
+def _without_marks(line: str) -> str:
+    line = PEM_MARK.sub(" ", line)
+    for mark in ("\\\\n", "\\\\r", "\\n", "\\r"):
+        line = line.replace(mark, " ")
+    return line
 
 
 def _stray_text(first: str, last: str) -> bool:
@@ -339,7 +355,7 @@ def pem_facts(text: str) -> tuple[list[KeyFact], set[int]]:
 def unread_keys(text: str) -> list[int]:
     """Lines with a key or certificate marker whose algorithm could not be read (encrypted, damaged,
     unfinished or of a kind pqdocket doesn't know). They are unknown, never clean."""
-    return sorted(_pem_scan(text)[2]) if "-----BEGIN " in text else []
+    return sorted(_pem_scan(text)[2]) if "-----BEGIN " in text or " AAAA" in text else []
 
 
 def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
@@ -347,7 +363,12 @@ def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
     covered: set[int] = set()
     unread: set[int] = set()
     lines = text.splitlines()
+    looked: set[int] = set()  # each line once, however many blocks are on it
     for first, last, label, body in pem_blocks(lines):
+        for n in range(first, last + 1):
+            if n not in looked and (first == last or first < n < last) and _names_key_exchange(_without_marks(lines[n - 1])):
+                unread.add(n)
+            looked.add(n)
         # Only the marker lines and pure key bytes are kept from the rules. Anything else between two
         # markers is checked like any other line, or code could hide there.
         covered.update(n for n in range(first, last + 1)
@@ -392,6 +413,8 @@ def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
             covered.add(number)
             continue
         in_block = False
+        if any(_names_key_exchange(blob.group().split(" ", 1)[1]) for blob in SSH_BLOB.finditer(line)):
+            unread.add(number)
         for ssh in SSH_LINE.finditer(line):
             facts.append(_fact(number, "key", "", SSH_TYPES[ssh.group(1)], ssh.group(1)))
     return facts, covered, unread
