@@ -1,8 +1,10 @@
 # STATE - PostQuantum (pqdocket)
-Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
+Updated: 2026-12-28 by chat session on the VPS
 
 ## Now
-v0.6.0 released 2026-12-16 (https://github.com/altrudev/PostQuantum/releases/tag/v0.6.0): R0-R2, key/cert parsing, local scripts, R4 signed records + FreeTSA/Bitcoin time stamps. 248 tests passed in the release evidence.
+v0.7.1 released 2026-12-28, unsigned. v0.7.0 made Verified something to be earned and tied records to their code; 0.7.1 fixed false alarms on genuine keys.
+Signed releases (#15) is merged up to 0.7.1 and will be v0.8.0, the first signed release. Val keeps the USB-stick key for now (docs/RELEASING.md); two-machine co-signing stays a later option.
+Waiting on Val: make the key on the stick, commit RELEASE-KEY-ID, put the key ID on altru.dev, and a PostQuantum checkout on prometheus.
 
 ## Last session (2026-12-15)
 - Val picked R4 approach A: hybrid Ed25519 + ML-DSA-65, both must verify.
@@ -35,7 +37,7 @@ v0.6.0 released 2026-12-16 (https://github.com/altrudev/PostQuantum/releases/tag
 4. R3 evidence graph (stable fingerprints, verdict diffs).
 5. Backlog: structural key/cert findings in `pqdocket check`; exact-path-only exclusion for _is_own_output.
 
-## Signed releases (branch altru/signed-releases, 0.7.0)
+## Signed releases (branch altru/signed-releases, 0.8.0)
 - record.verify(kind="verdicts"|"release"): bundle_type is signed, so a release can't pass as verdicts or the reverse. Release bundle: name, version, tag=v+version, commit (40 or 64 hex: this repo uses SHA-256 git objects), artifacts (name, bytes, sha256).
 - scripts/sign_release.py (called by release.sh when PQDOCKET_RELEASE_KEYS is set; checks against RELEASE-KEY-ID before publishing); `pqdocket verify-release FOLDER --key-id`; `pqdocket stamp release-signature.json` completes Bitcoin (json only, no page).
 - Tested live with a throwaway key on the v0.6.0 files (not uploaded).

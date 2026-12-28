@@ -387,13 +387,14 @@ def test_pq02_running_agents_reads_the_process_list(tmp_path: Path, monkeypatch:
     for pid, argv in {"7158": b"/usr/local/bin/altru-remote-agent\0",
                       "1580077": b"/home/u/.local/share/lullwire-0.4.5/lullwire\0tool\0serve\0--\0x\0",
                       "6091": b"/x/.venv/bin/python\0/x/Frequency-Commander/mcp_bridge\0",
+                      "6092": b"node\0/usr/lib/node_modules/.bin/codex\0--full-auto\0",
                       "500": b"/usr/bin/vim\0notes-about-claude.txt\0",
                       "501": b"/opt/tool/custom-agentd\0"}.items():
         (proc / pid).mkdir(parents=True)
         (proc / pid / "cmdline").write_bytes(argv)
     (proc / "self").mkdir()
     found = SR.running_agents(proc)
-    assert [f.split()[0] for f in found] == ["1580077", "6091", "7158"]  # vim is not an agent
+    assert [f.split()[0] for f in found] == ["1580077", "6091", "6092", "7158"]  # vim is not an agent
     monkeypatch.setenv("PQDOCKET_AGENT_PATTERNS", "custom-agentd")
     assert "501" in [f.split()[0] for f in SR.running_agents(proc)]
     with pytest.raises(R.RecordError, match="no /proc"):

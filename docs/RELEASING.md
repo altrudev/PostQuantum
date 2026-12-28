@@ -8,7 +8,7 @@ Be clear about the limit: while the stick is unlocked, any program running as yo
 (an AI agent's shell included) could read the key files, and the passphrase is the remaining guard.
 So agent sessions on prometheus must be stopped before signing, and the stick stays unplugged the
 rest of the time. release.sh enforces this: before it asks for the stick, and again right before
-signing, it refuses while any agent or remote-shell program is running on the machine
+signing, it refuses while any known agent or remote-shell program is running on the machine
 (altru-remote-agent, the Lullwire shell, Frequency-Commander's mcp_bridge, claude, codex, ...; add
 your own with PQDOCKET_AGENT_PATTERNS=name1:name2). Stop them first, for example
 `sudo systemctl stop altru-remote-agent` and quit the Lullwire app, and run the release from a

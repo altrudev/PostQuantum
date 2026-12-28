@@ -45,8 +45,12 @@ class ScanReport:
     target: str
     summary: ScanSummary
     findings: list[Finding]
+    skipped: list[str] = field(default_factory=list)  # names, for pqdocket check; not part of the report format
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out = asdict(self)
+        del out["skipped"]
+        return out
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat()

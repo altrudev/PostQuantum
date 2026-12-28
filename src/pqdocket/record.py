@@ -49,8 +49,7 @@ KEY_FILES = {"ed25519": "signing-ed25519.pem", "ml_dsa_65": "signing-ml-dsa-65.p
 PUBLIC_FILE = "public-key.json"
 MAX_RECORD_BYTES = 20_000_000
 MAX_SAFE_INT = 2**53 - 1  # larger integers would read differently in the browser's JSON
-RECORD_TAG = re.compile(
-    r'<script type="application/json" id="pqdocket-record">(.*?)</script>', re.DOTALL)
+RECORD_OPEN, RECORD_CLOSE = '<script type="application/json" id="pqdocket-record">', "</script>"
 VERIFIER_TAG = re.compile(r'<script id="pqdocket-verifier">(.*?)</script>', re.DOTALL)
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # Ed25519 public keys of small order (any signature "verifies" for them): y-coordinates of the
@@ -260,12 +259,29 @@ def _b64(value: Any, what: str) -> bytes:
 
 # ---------------------------------------------------------------- sign
 
-def make_bundle(result: dict[str, Any]) -> dict[str, Any]:
-    """Wrap `pqdocket check` verdicts in the bundle that gets hashed and signed."""
+def make_bundle(result: dict[str, Any], checked_now: bool = False) -> dict[str, Any]:
+    """Wrap `pqdocket check` verdicts in the bundle that gets hashed and signed.
+
+    `checked_now`: the verdicts come straight from a check in this run. Otherwise they come from a
+    file somebody could have edited, and the record says so. Records are made to be shared, so
+    folder paths on the operator's machine are cut down to names."""
     from .rules import RULES
     rules = hashlib.sha256("\n".join(f"{r.rule_id}:{r.pattern.pattern}" for r in RULES).encode())
     result = dict(result)
     result["signed"] = True
+    result["signed_from"] = "check" if checked_now else "file"
+    target = str(result.get("target", ""))
+    result["target"] = Path(target).name or target
+    inputs = result.get("inputs")
+    if isinstance(inputs, dict):
+        inputs = dict(inputs)
+        if isinstance(inputs.get("cbom_sources"), list):
+            inputs["cbom_sources"] = [{**c, "path": Path(str(c.get("path", ""))).name} if isinstance(c, dict) else c
+                                      for c in inputs["cbom_sources"]]
+        if isinstance(inputs.get("cbom_errors"), list):
+            inputs["cbom_errors"] = [str(e).replace(target.rstrip("/") + "/", "") if target else str(e)
+                                     for e in inputs["cbom_errors"]]
+        result["inputs"] = inputs
     result["signing_note"] = ("Signed by the operator's own key (see the record's signer key ID). "
                               "The pqdocket authors do not sign or vouch for these verdicts.")
     return {"bundle_type": "pqdocket-verdicts", "bundle_version": 1, "created_at": utc_now(),
@@ -741,10 +757,12 @@ def load_record(path: Path) -> Loaded:
     if suffix == ".json":
         raw = text
     else:
-        m = RECORD_TAG.search(text)
-        if not m:
+        # Plain searches, not a regex: many openers with no end would make a regex quadratic.
+        start = text.find(RECORD_OPEN)
+        end = text.find(RECORD_CLOSE, start + len(RECORD_OPEN)) if start >= 0 else -1
+        if end < 0:
             raise RecordError(f"{path} has no pqdocket record in it")
-        raw = m.group(1)
+        raw = text[start + len(RECORD_OPEN):end]
     try:
         record = _strict_json(raw)
     except (ValueError, RecordError, RecursionError) as exc:

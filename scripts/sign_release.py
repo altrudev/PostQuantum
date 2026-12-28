@@ -69,7 +69,8 @@ def running_agents(proc: Path = Path("/proc")) -> list[str]:
             continue
         program = Path(argv[0]).name
         line = " ".join([program, *argv[1:]])
-        if program in AGENT_PROGRAMS or any(c in line for c in (*AGENT_COMMANDS, *extra)):
+        # argv[1:3] too: many agents are scripts, so the program is node or python and the name comes next
+        if any(Path(a).name in AGENT_PROGRAMS for a in argv[:3]) or any(c in line for c in (*AGENT_COMMANDS, *extra)):
             found.append(f"{entry.name} {line[:80]}")
     return sorted(found)
 

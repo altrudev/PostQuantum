@@ -60,7 +60,8 @@
         "files_skipped",
         "files_not_scanned",
         "cbom_sources",
-        "cbom_errors"
+        "cbom_errors",
+        "code"
       ],
       "properties": {
         "scan_schema_version": {
@@ -110,6 +111,60 @@
           "items": {
             "type": "string"
           }
+        },
+        "code": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fingerprint",
+            "files",
+            "git_head",
+            "left_out",
+            "exclude",
+            "dependency_folders",
+            "too_large"
+          ],
+          "properties": {
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "git_head": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            "left_out": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "exclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "dependency_folders": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "too_large": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -146,6 +201,12 @@
       "items": {
         "$ref": "#/$defs/verdict"
       }
+    },
+    "signed_from": {
+      "enum": [
+        "check",
+        "file"
+      ]
     }
   },
   "$defs": {
