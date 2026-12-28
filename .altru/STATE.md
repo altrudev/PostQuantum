@@ -1,8 +1,9 @@
 # STATE - PostQuantum (pqdocket)
-Updated: 2026-12-15 by chat session on the VPS (~/PostQuantum)
+Updated: 2026-12-28 by chat session on the VPS
 
 ## Now
-v0.6.0 released 2026-12-16 (https://github.com/altrudev/PostQuantum/releases/tag/v0.6.0): R0-R2, key/cert parsing, local scripts, R4 signed records + FreeTSA/Bitcoin time stamps. 248 tests passed in the release evidence.
+v0.7.0 released 2026-12-28, unsigned (https://github.com/altrudev/PostQuantum/releases/tag/v0.7.0): Verified has to be earned, records name their code (specs/verified-means-verified.md, tests/test_review_findings.py). 0.7.1 fixes false alarms on genuine keys.
+Next: rebase altru/signed-releases (#15) on main; it says 0.7.0, so bump it, and it conflicts in cli.py and DECISIONS.md.
 
 ## Last session (2026-12-15)
 - Val picked R4 approach A: hybrid Ed25519 + ML-DSA-65, both must verify.
