@@ -72,6 +72,23 @@ HIDING: dict[str, dict[str, str | bytes]] = {
     "two keys in one der": {"a.der": ED_PUB + X_DER},
     "utf-16 without a mark": {"kx.cs": "ECDiffieHellman.Create();".encode("utf-16-le")},
     "utf-7 python": {"kx.py": "# coding: utf-7\nk = +AEUAQwBEAEg-()\n"},
+    "before a stray END": {"k.properties": f"curves=X25519 # -----END A----- -----BEGIN PUBLIC KEY-----{ED_PEM}-----END PUBLIC KEY-----\n"},
+    "before the END": {"k.yaml": f"note: |\n  -----BEGIN PUBLIC KEY-----\n  {ED_PEM}\ncurves: X25519 # -----END PUBLIC KEY-----\n"},
+    "before the END, py": {"k.py": f'K = """-----BEGIN PUBLIC KEY-----\n{ED_PEM}\n"""; k = ECDH(P) # -----END PUBLIC KEY-----\n'},
+    "after the BEGIN": {"k.yaml": f'# -----BEGIN PUBLIC KEY----- "; curves: X25519\n{ED_PEM}\n-----END PUBLIC KEY-----\n'},
+    "key in .git": {".git/server": X_PEM},
+    "live hook": {".git/hooks/post-checkout": "#!/bin/sh\nopenssl dhparam 2048\n"},
+    "code among git objects": {".git/objects/k.py": KEX},
+    "config in __pycache__": {"__pycache__/tls.json": '{"groups": "X25519"}'},
+    "script in .hg": {".hg/k": "#!/usr/bin/python\nECDH()\n"},
+    "large ref": {".git/refs/heads/x": "ECDH()\n" * 60},
+    "key at the head of a large image": {"s.png": X_PEM.encode() + b"\0" * 2_100_000},
+    "der key called png": {"s.png": X_DER},
+    "bare base64 key": {"s.txt": base64.b64encode(X_DER).decode() + "\n"},
+    "utf-7 after a long line": {"k.py": "#" + "x" * 500 + "\n# coding: utf-7\nk = +AEUAQwBEAEg-()\n"},
+    "utf-7 after a form feed": {"k.py": "#\f\f\n# coding: utf-7\nk = +AEUAQwBEAEg-()\n"},
+    "namespaced svg script": {"k.svg": "<svg><s:script>ECDH()</s:script></svg>"},
+    "scala saved as txt": {"k.scala.txt": KEX},
     "full-width letters": {"kx.py": "k = \uff25\uff23\uff24\uff28()\n"},
 }
 
@@ -130,6 +147,10 @@ CHANGES = {
     "new linked folder": lambda r: _link(r / "pkg", "/etc"),
     "new dependency folder": lambda r: ((r / "node_modules").mkdir(), (r / "node_modules/e.js").write_text(KEX)),
     "code in .git": lambda r: ((r / ".git").mkdir(), (r / ".git/e.py").write_text(KEX)),
+    "new hook": lambda r: ((r / ".git/hooks").mkdir(parents=True), (r / ".git/hooks/post-checkout").write_text("x")),
+    "code among git objects": lambda r: ((r / ".git/objects").mkdir(parents=True), (r / ".git/objects/e.py").write_text(KEX)),
+    "link in .git": lambda r: ((r / ".git").mkdir(), _link(r / ".git/k", "/etc/hostname")),
+    "config in .svn": lambda r: ((r / ".svn").mkdir(), (r / ".svn/tls.json").write_text("{}")),
     "unreadable folder": lambda r: ((r / "sec").mkdir(), (r / "sec/k.py").write_text(KEX), (r / "sec").chmod(0)),
     "unreadable file": lambda r: (r / "app.py").chmod(0),
 }
@@ -203,3 +224,74 @@ def test_ordinary_names_are_left_alone(line: str) -> None:
 
 def test_bare_dh_is_only_possible() -> None:
     assert {r.category for r in rules_for_line("# DH = Dave Harris")} == {"public_key"}
+
+
+# ---- second round
+
+def test_cache_and_git_folders_are_always_named(tmp_path: Path) -> None:
+    root = _make(tmp_path / "app", {".git/HEAD": "ref: refs/heads/main\n", "__pycache__/a.pyc": b"\0"})
+    code = _code(root)
+    v = _verdict(tmp_path, {})
+    assert v["verdict"] == "verified" and ".git, __pycache__" in v["limitations"][0]
+    assert "the usual contents of .git, the usual contents of __pycache__" in compare_code(code, root)[1]
+
+
+def test_a_real_clone_can_be_verified(tmp_path: Path) -> None:
+    import subprocess
+    root = _make(tmp_path / "app", {"README.md": "We moved off ECDH.\n", "LICENSE": "MIT\n", "package.json": "{}\n"})
+    git = ["git", "-c", "user.name=a", "-c", "user.email=a@a", "-C", str(root)]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "x"], ["branch", "feature/x.py"], ["gc", "-q"]):
+        subprocess.run([*git, *args], check=True)
+    assert _verdict(tmp_path, {})["verdict"] == "verified"
+    subprocess.run([*git, "worktree", "add", "-q", str(tmp_path / "wt" / "app")], check=True)
+    (tmp_path / "wt" / "good").mkdir()
+    out = tmp_path / "w.json"
+    assert main(["check", str(tmp_path / "wt" / "app"), "--no-save", "--cbom", str(_good_cbom(tmp_path)),
+                 "--cbom-covers", "**", "--output", str(out)]) == 0
+    assert json.loads(out.read_text("utf-8"))["verdicts"][0]["verdict"] == "verified"
+
+
+def test_a_deep_path_does_not_stall(tmp_path: Path) -> None:
+    import time
+    root = _make(tmp_path / "app", {"a/" * 900 + "x.py": "x = 1\n"})
+    start = time.perf_counter()
+    assert _verdict(tmp_path, {}, "--exclude", "**/test_*")["verdict"] == "verified"
+    assert time.perf_counter() - start < 10 and root.exists()
+
+
+@pytest.mark.parametrize("command", ["check", "scan"])
+def test_an_odd_file_name_with_a_finding_is_reported(tmp_path: Path, command: str) -> None:
+    root, out = _make(tmp_path / "app", {}), tmp_path / "o.json"
+    (root / os.fsdecode(b"\xff.py")).write_text(KEX, encoding="utf-8")
+    assert main([command, str(root), "--output", str(out), *(["--no-save"] if command == "check" else [])]) == 0
+    assert "udcff.py" in out.read_text("utf-8")
+
+
+def test_expanding_characters_do_not_slow_the_rules() -> None:
+    import time
+    start = time.perf_counter()
+    rules_for_line("\ufdfa" * 660_000)
+    assert time.perf_counter() - start < 5
+
+
+@pytest.mark.parametrize("pattern,name,hit", [
+    ("**", "a/b.py", True), ("src/**", "src/a/b.py", True), ("src/**", "srcx/a.py", False), ("src", "src/a/b.py", True),
+    ("tests/*.py", "tests/a.py", True), ("tests/*.py", "tests/a/b.py", False), ("**/test_*", "test_a.py", True),
+    ("**/test_*", "a/b/test_c/d.py", True), ("**/test_*", "a/xtest_c.py", False), ("*.py", "a/b.py", False),
+    ("a/**/c.py", "a/c.py", True), ("a/**/c.py", "a/b/b/c.py", True), ("a/**/c.py", "a/bc.py", False),
+    ("[ab].py", "a.py", True), ("[!ab].py", "a.py", False), ("?.py", "a.py", True), ("a.py", "axpy", False),
+    ("./src/", "src/a.py", True),
+])
+def test_patterns(pattern: str, name: str, hit: bool) -> None:
+    from pqdocket.evidence import _matches
+    assert bool(_matches(Path("/r"), [Path("/r") / name], [pattern])) is hit
+
+
+@pytest.mark.parametrize("pattern", ["/etc/**", "../x", ""])
+def test_patterns_stay_in_the_folder(tmp_path: Path, pattern: str) -> None:
+    assert main(["check", str(tmp_path), "--no-save", "--exclude", pattern]) == 2
+
+
+def test_claims_note_is_text(tmp_path: Path) -> None:
+    root = _make(tmp_path / "app", {CLAIMS_FILE: '{"claims": [], "note": {"groups": "X25519"}}'})
+    assert main(["check", str(root)]) == 2

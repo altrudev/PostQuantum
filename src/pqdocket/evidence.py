@@ -8,6 +8,7 @@ TLS group lists and dependency manifests.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -19,12 +20,13 @@ from typing import Any
 from .cbom import CbomError, load_cbom
 from .codeprint import fingerprint, git_head, snapshot
 from .inventory import InventoryRecord, SourceDocument
-from .keymaterial import der_unread, pem_facts, unread_keys
+from .keymaterial import der_file_facts, der_unread, pem_facts, unread_keys
 from .models import Finding, ScanReport
 from .record import is_record_file
 from .scanner import BUILD_FILE, EXTENSIONS, KEY_FILE_NAMES, KEY_FILE_SUFFIXES, scan_path
 
 MAX_TEXT_BYTES = 2_000_000
+MAX_IMAGE_BYTES = 50_000_000
 MAX_MARKER_BYTES = 5_000_000
 CBOM_NAME = re.compile(r"(cbom|\.cdx|bom)[^/]*\.json$", re.IGNORECASE)
 
@@ -48,11 +50,14 @@ NON_CODE_NAMES = re.compile(r"^(?:LICEN[CS]E|NOTICE|COPYING|AUTHORS|CHANGELOG|CO
                             r"(?:\.(?:md|txt|rst|adoc))?$", re.IGNORECASE)
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".pdf", ".woff", ".woff2", ".ttf", ".otf",
                   ".mp3", ".mp4", ".wav"}
-SVG_SCRIPT = re.compile(r"(?i)<script|<foreignObject|javascript:|\son[a-z]{3,20}\s*=")
-# What version control and tool caches normally hold. Anything else in them is named as a gap.
-CACHE_SUFFIXES = {"", ".pyc", ".pyo", ".json", ".db", ".md", ".tag", ".i", ".d", ".svn-base", ".sample", ".lock",
-                  ".cache", ".tmp", ".txt"}
-GIT_OWN = {"objects", "refs", "logs", "lfs"}  # the store itself: branch names there can end like file names
+SVG_SCRIPT = re.compile(r"(?i)<(?:[\w.-]{1,40}:)?script|<foreignObject|javascript:|\son[a-z]{3,20}\s*=")
+OTHER_LANGUAGES = {"." + x for x in ["scala", "sc", "pl", "pm", "ex", "exs", "dart", "lua", "groovy", "kts", "clj", "hs", "ml", "fs", "vb", "r", "jl", "nim", "zig", "vue", "svelte", "cc", "cxx", "hh", "m", "mm", "bat", "ps1", "bash", "zsh", "asm", "s", "sql", "sol", "erl"]}
+# What version-control and tool-cache folders normally hold, by file suffix. Anything else is a gap.
+USUAL = {".git": {"", ".sample", ".lock", ".pack", ".idx", ".rev", ".graph", ".bitmap", ".mtimes", ".keep", ".worktree"},
+         ".hg": {"", ".i", ".d", ".n", ".nd", ".cache", ".lock"}, ".svn": {"", ".db", ".svn-base", ".tmp"},
+         "__pycache__": {".pyc", ".pyo"}, ".pytest_cache": {"", ".md", ".tag"},
+         ".mypy_cache": {"", ".json", ".db", ".tag"}, ".ruff_cache": {"", ".tag"}}
+MAX_CACHE_LOOK = 200_000
 MANIFEST = re.compile(r"^(?:requirements.*\.txt|pyproject\.toml|setup\.cfg|Pipfile|package\.json|"
                       r"go\.mod|Cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|.*\.csproj|Gemfile|"
                       r"composer\.json)$", re.IGNORECASE)
@@ -84,6 +89,7 @@ class Context:
     covers: list[str] = field(default_factory=list)    # the operator's --cbom-covers patterns
     code: dict[str, Any] = field(default_factory=dict)  # which code this is about (see codeprint)
     seen: dict[Path, tuple[int, ...] | None] = field(default_factory=dict)  # to notice changes during the check
+    caches: list[str] = field(default_factory=list)  # version-control and cache folders
     doc_keys: list[Hit] = field(default_factory=list)  # keys found in documentation files
     folder_cbom: bool = False                 # a CBOM was found in the folder but not given with --cbom
     unread: set[str] = field(default_factory=set)      # files a check could not read
@@ -183,6 +189,7 @@ class Walk:
     odd: list[Path] = field(default_factory=list)        # unexpected files in cache or version-control folders
     unreadable: list[str] = field(default_factory=list)  # folders
     deps: list[str] = field(default_factory=list)
+    caches: list[str] = field(default_factory=list)      # version-control and cache folders, always named
 
 
 def _walk(root: Path) -> Walk:
@@ -205,7 +212,8 @@ def _walk(root: Path) -> Walk:
             if full.is_symlink():
                 out.links.append(full)
             elif d in IGNORED_DIRS:
-                out.odd += _odd_files(full, unreadable)
+                out.caches.append(rel(full))
+                _look_in_cache(full, out, unreadable)
             elif d in DEPENDENCY_DIRS:
                 out.deps.append(rel(full))
             else:
@@ -213,29 +221,90 @@ def _walk(root: Path) -> Walk:
         dirs[:] = keep
         for n in sorted(names):
             full = here / n
+            if n == ".git" and _is_git_pointer(full):
+                out.caches.append(rel(full))
+                continue
             (out.files if full.is_file() and not full.is_symlink() else out.links).append(full)
     return out
 
 
-def _odd_files(folder: Path, unreadable: Callable[[OSError], None]) -> list[Path]:
-    out = []
+def _is_git_pointer(path: Path) -> bool:
+    """A worktree or submodule has a small .git file that says where its real one is."""
+    try:
+        return not path.is_symlink() and path.is_file() and path.stat().st_size < 5000 and \
+            re.fullmatch(rb"gitdir: [^\r\n]+\s*", path.read_bytes()) is not None
+    except OSError:
+        return False
+
+
+def _look_in_cache(folder: Path, out: Walk, unreadable: Callable[[OSError], None]) -> None:
+    """Find what doesn't belong in a version-control or cache folder. The rest is not read, and the
+    folder is named in every verdict and comparison."""
+    usual = USUAL[folder.name]
+    git = folder.name == ".git"
     for current, dirs, names in os.walk(folder, onerror=unreadable):
         here = Path(current)
-        if folder.name == ".git":
-            dirs[:] = [d for d in dirs if not (d in GIT_OWN and (here == folder or "modules" in here.parts))]
-        out += [here / n for n in names if Path(n).suffix.lower() not in CACHE_SUFFIXES
-                and not (folder.name == ".git" and Path(n).suffix.lower() in {".pack", ".idx", ".rev", ".graph"})
-                and (here / n).is_file() and not (here / n).is_symlink()]
-    return out
+        inside = here.relative_to(folder).parts
+        out.links += [here / d for d in dirs if (here / d).is_symlink()]
+        if git and "logs" in dirs and (not inside or "modules" in inside):
+            dirs.remove("logs")  # named after branches, and only text about them
+        store = git and "objects" in inside
+        refs = git and "refs" in inside
+        for n in names:
+            path = here / n
+            if path.is_symlink() or not path.is_file():
+                out.links.append(path)
+                continue
+            plain = Path(n).suffix == ""
+            if refs:  # named after branches, so judged by size: a ref is one line
+                odd = path.stat().st_size > 300
+            elif git and inside[-1:] == ("hooks",):
+                odd = not n.endswith(".sample")
+            else:
+                odd = Path(n).suffix.lower() not in usual or (plain and not store and _looks_live(path))
+            if odd:
+                out.odd.append(path)
 
 
-def _matches(root: Path, pattern: str) -> set[Path]:
-    """Files a pattern names. A matched folder means everything under it ("tests/**" matches only
-    folders before Python 3.13). Never through a symlink: a link must not speak for its target."""
-    out: set[Path] = set()
-    for match in root.glob(pattern):
-        out |= {f for f in ([match] if match.is_file() else match.rglob("*")) if f.is_file() and f.resolve() == f}
-    return out
+def _looks_live(path: Path) -> bool:
+    """A key or a script under a plain name."""
+    try:
+        if path.stat().st_size > MAX_CACHE_LOOK:
+            return False
+        data = path.read_bytes()
+    except OSError:
+        return True
+    return data.startswith(b"#!") or b"-----BEGIN " in data
+
+
+def _pattern(text: str) -> re.Pattern[str]:
+    """A glob over paths with "/": * and ? stay inside one name, ** is any number of folders, and a
+    pattern that names a folder means everything under it."""
+    parts = [p for p in text.replace("\\", "/").split("/") if p not in ("", ".")]
+    if text.startswith("/") or ".." in parts or not parts:
+        raise ValueError(f"pattern {text!r} must be relative to the folder, e.g. \"src/**\"")
+    out = ""
+    for i, part in enumerate(parts):
+        last = i == len(parts) - 1
+        if part == "**":
+            if last:
+                return re.compile(out + ".*", re.DOTALL)
+            if parts[i + 1] != "**":
+                out += "(?:.*/)?"
+            continue
+        for piece in re.split(r"(\*+|\?|\[!?[^\]/]+\])", part):
+            out += ("[^/]*" if piece.startswith("*") else "[^/]" if piece == "?" else
+                    ("[^" + re.escape(piece[2:-1]).replace(r"\-", "-") + "]" if piece[1] == "!" else
+                     "[" + re.escape(piece[1:-1]).replace(r"\-", "-") + "]")
+                    if piece.startswith("[") and piece.endswith("]") and len(piece) > 2 else re.escape(piece))
+        out += "(?:/.*)?" if last else "/"
+    return re.compile(out, re.DOTALL)
+
+
+def _matches(base: Path, files: list[Path], patterns: list[str]) -> set[Path]:
+    """Files the patterns name, out of those the walk found, so never one behind a symlink."""
+    compiled = [_pattern(p) for p in patterns]
+    return {f for f in files if compiled and any(c.fullmatch(f.relative_to(base).as_posix()) for c in compiled)}
 
 
 def _entry(path: Path) -> Path:
@@ -256,13 +325,15 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
     base = root if root.is_dir() else root.parent
     walk = _walk(root)
     files, deps = walk.files, walk.deps
+    everything = [*walk.files, *walk.odd]
+    by_operator = _matches(base, everything, exclude_globs or []) if root.is_dir() else set()
 
     def rel(path: Path) -> str:
         return path.relative_to(base).as_posix()
 
     left_out = [f"{rel(p)} (a symlink or special file, not followed)" for p in walk.links]
     left_out += [f"{name} (folder not readable)" for name in walk.unreadable]
-    left_out += [f"{rel(p)} (unexpected in a cache or version-control folder, not read)" for p in walk.odd]
+    left_out += [f"{rel(p)} (unexpected in a version-control or cache folder, not read)" for p in walk.odd if p not in by_operator]
     outputs = {_entry(p) for p in exclude}  # what this run writes: named by the operator
     seen = snapshot(p for p in files if p not in outputs)
     mark = fingerprint(base, [p for p in [*files, *walk.odd] if p not in outputs], walk.links)
@@ -272,9 +343,6 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
                "git_head": git_head(root), "left_out": sorted(rel(p) for p in outputs if p.is_relative_to(base)),
                "exclude": list(exclude_globs or []), "dependency_folders": deps, "too_large": mark.too_large}
     excluded = set(outputs)
-    by_operator: set[Path] = set()
-    for pattern in exclude_globs or [] if root.is_dir() else []:
-        by_operator |= _matches(root, pattern)
     excluded |= by_operator
 
     sources, records, given, errors = [], [], list[InventoryRecord](), []
@@ -322,7 +390,7 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
         if suffix in EXTENSIONS or p.resolve() in include or suffix in KEY_FILE_SUFFIXES:
             continue
         if (suffix in NON_CODE_SUFFIXES or NON_CODE_NAMES.match(p.name)) and \
-                Path(p.stem).suffix.lower() not in EXTENSIONS:
+                Path(p.stem).suffix.lower() not in EXTENSIONS | OTHER_LANGUAGES:
             non_code.append(rel(p))
             hits, gaps = _document(p, rel(p))
             doc_keys += hits
@@ -338,12 +406,12 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
         if here:
             usable.append(r)
             spoken |= here
-    for pattern in cbom_covers or [] if root.is_dir() else []:
-        spoken |= _matches(root, pattern)
+    if root.is_dir():
+        spoken |= _matches(base, everything, cbom_covers or [])
     ctx = Context(root, report, sources, records, usable, errors, files, uncovered, deps, non_code,
                   frozenset(excluded), left_by_operator=sum(p.is_relative_to(base) for p in by_operator),
                   unspoken=sorted(str(p.relative_to(base)) for p in code - spoken),
-                  covers=list(cbom_covers or []), code=code_id, seen=seen, doc_keys=doc_keys,
+                  covers=list(cbom_covers or []), code=code_id, seen=seen, doc_keys=doc_keys, caches=walk.caches,
                   folder_cbom=len(records) > len(given))
     for p in files:
         if p.resolve() in include or p.suffix.lower() in EXTENSIONS | KEY_FILE_SUFFIXES:
@@ -357,18 +425,26 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
 def _document(path: Path, name: str) -> tuple[list[Hit], list[str]]:
     """Documentation and images are not read for algorithm names (they talk about them), but a key in
     one is still a key, and an image can carry a script."""
+    image = path.suffix.lower() in IMAGE_SUFFIXES
     try:
-        if path.stat().st_size > MAX_TEXT_BYTES:
-            return [], [] if path.suffix.lower() in IMAGE_SUFFIXES else [f"{name} (larger than 2 MB)"]
-        text = path.read_bytes().decode("utf-8", errors="replace")
+        if path.stat().st_size > (MAX_IMAGE_BYTES if image else MAX_TEXT_BYTES):
+            return [], [f"{name} (too large to search for keys)"]
+        raw = path.read_bytes()
     except OSError:
         return [], []  # already named as not readable
-    hits = [Hit(f"{name}:{f.line}", f.family, f.category == "key_establishment") for f in pem_facts(text)[0]
+    if image and len(raw) > MAX_TEXT_BYTES:
+        return [], [f"{name} (an image with a key marker in it)"] if b"-----BEGIN " in raw else []
+    text = raw.decode("utf-8", errors="replace")
+    facts = pem_facts(text)[0] + der_file_facts(raw)
+    bare = "".join(text.split()) if len(text) < 20_000 else ""
+    if re.fullmatch(r"[A-Za-z0-9+/]{40,}={0,2}", bare) and len(bare) % 4 == 0:
+        facts += der_file_facts(base64.b64decode(bare))
+    hits = [Hit(f"{name}:{f.line}", f.family, f.category == "key_establishment") for f in facts
             if f.relevance == SHOR and f.category in ("key_establishment", "public_key")]
     gaps = [f"{name}:{n} (a key or certificate that can't be read)" for n in unread_keys(text)]
     if path.suffix.lower() == ".svg" and SVG_SCRIPT.search(text):
         gaps.append(f"{name} (an image with a script in it)")
-    if path.suffix.lower() not in IMAGE_SUFFIXES and "\0" in text:
+    if not image and "\0" in text:
         gaps.append(f"{name} (not plain text)")
     return hits, gaps
 
@@ -411,7 +487,7 @@ def compare_code(code: Any, folder: Path) -> tuple[bool, str]:
     if mark.fingerprint != code["fingerprint"]:
         return False, f"{folder} is not the code that was checked ({len(files)} files here, {code.get('files')} then)"
     said = f"the {len(files)} files compared in {folder} are the ones that were checked."
-    apart = [*walk.deps, *(n for n in code["left_out"] if (base / n).exists()),
+    apart = [*walk.deps, *(f"the usual contents of {n}" for n in walk.caches), *(n for n in code["left_out"] if (base / n).exists()),
              *(f"{n} (size only)" for n in mark.too_large)]
     return True, said + (f" Not compared: {', '.join(apart)}." if apart else "")
 

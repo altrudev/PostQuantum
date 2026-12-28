@@ -39,7 +39,7 @@ RULES = (
          "ECDSA relies on elliptic-curve discrete logarithms.",
          "Inventory signing, certificate, JWT, code-signing, and identity use."),
     Rule("PQC-KEYEX-002", "ECDH reference", re.compile(r"(?i:(?<![A-Za-z0-9])ECDHE?(?![A-Za-z0-9]))|(?<=[a-z])ECDHE?(?=[A-Z][a-z]|[^A-Za-z]|$)"
-                    r"|(?<![A-Za-z0-9])ecdhe?(?=[A-Z])|(?<=[a-z])X(?:25519|448)(?![0-9])|(?i:\becies\b)|(?<=_)25519(?=_)"
+                    r"|(?<![A-Za-z0-9])ecdhe?(?=[A-Z])|(?<=[a-z])X(?:25519|448)(?![0-9])|(?i:\becies\b)|\bgetecdh\b|(?<=_)25519(?=_)"
                     r"|(?<![A-Za-z0-9])ECDHE?(?=[A-Z][a-z])|(?i:EC[-_]?Diffie[-_ ]?Hellman)"
                     r"|(?i:(?<![A-Za-z0-9])X(?:25519|448)(?![0-9]|[-_]?(?:ML-?KEM|Kyber)))"
                     r"|(?i:\bcurve25519-sha256\b)|Curve25519\.KeyAgreement|[\"']XDH[\"']"
@@ -152,7 +152,19 @@ RULES = (
 )
 
 
+class _PlainLetters(dict[int, str]):
+    """Look-alike forms of ASCII letters and digits; every other character stays as it is."""
+    def __missing__(self, code: int) -> str:
+        char = chr(code)
+        form = unicodedata.normalize("NFKC", char)
+        self[code] = form if form.isascii() and len(form) <= 4 else char
+        return self[code]
+
+
+_PLAIN_LETTERS = _PlainLetters()
+
+
 def rules_for_line(line: str) -> list[Rule]:
     if not line.isascii():  # full-width and other look-alike forms that languages read as plain letters
-        line = unicodedata.normalize("NFKC", line)
+        line = line.translate(_PLAIN_LETTERS)
     return [rule for rule in RULES if rule.pattern.search(line)]

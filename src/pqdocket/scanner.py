@@ -37,7 +37,7 @@ def _not_plain_text(content: str) -> bool:
     encoding (such as UTF-7) in which letters are written differently."""
     if "\0" in content:
         return True
-    declared = CODING.search("\n".join(content[:400].splitlines()[:2]))
+    declared = CODING.search("\n".join(re.split(r"\r\n|\r|\n", content, maxsplit=2)[:2]))
     return bool(declared and not PLAIN_CODINGS.match(declared.group(1)))
 
 
@@ -126,7 +126,7 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
         for number, line in iter_lines_outside(content, covered):
             for rule in rules_for_line(line):
                 seed = f"{relative}:{number}:{rule.rule_id}:{digest}"
-                fid = hashlib.sha256(seed.encode()).hexdigest()[:16]
+                fid = hashlib.sha256(seed.encode("utf-8", "backslashreplace")).hexdigest()[:16]
                 findings.append(Finding(
                     fid, rule.rule_id, rule.title, rule.category, rule.algorithm_family,
                     rule.quantum_relevance, rule.severity, "low", "detected",
@@ -142,7 +142,7 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
 
 def _key_finding(fact: KeyFact, relative: str, digest: str) -> Finding:
     seed = f"{relative}:{fact.line}:{fact.rule_id}:{fact.family}:{digest}"
-    fid = hashlib.sha256(seed.encode()).hexdigest()[:16]
+    fid = hashlib.sha256(seed.encode("utf-8", "backslashreplace")).hexdigest()[:16]
     pqc = fact.relevance != "vulnerable_to_large_scale_shor"
     hint = ("Record where this key or certificate is used and its expiry; this one already uses a "
             "post-quantum algorithm." if pqc else

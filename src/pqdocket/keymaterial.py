@@ -75,6 +75,8 @@ PEM_BEGIN = re.compile(r"-----BEGIN ([A-Z0-9 .]+)-----")
 PEM_END = re.compile(r"-----END ([A-Z0-9 .]+)-----")
 PEM_HEADER = re.compile(r"\s*[A-Za-z][A-Za-z0-9-]*: ")
 BASE64_ONLY = re.compile(r"[A-Za-z0-9+/=]+")
+PEM_MARK = re.compile(r"-----(BEGIN|END) [A-Z0-9 .]+-----")
+BESIDE_MARKS = " \t\"'`#*/;+|>\\nr,"  # quotes, comment signs and escaped line ends
 MAX_PEM_LINES = 2000  # a PEM block longer than this (about 120 KB) is not a key or certificate
 
 
@@ -129,24 +131,31 @@ def _inline_blocks(line: str) -> tuple[list[tuple[str, str]], re.Match[str] | No
         pos = at + len(end)
 
 
+def _only_key_bytes(text: str) -> bool:
+    for mark in ("\\\\n", "\\\\r", "\\n", "\\r"):
+        text = text.replace(mark, "")
+    return BASE64_ONLY.fullmatch("".join(text.split())) is not None
+
+
 def _beside_blocks(line: str) -> str:
-    """The line without its key blocks: code next to a key is still checked, key bytes are not."""
+    """The line without key markers and key bytes. Everything else on it is still checked: only text
+    that directly follows a BEGIN marker and is nothing but base64 is taken for a key."""
     keep: list[str] = []
-    pos = 0
-    end = PEM_END.search(line)
-    begin = PEM_BEGIN.search(line)
-    if end and (begin is None or end.start() < begin.start()):
-        pos = end.end()  # the tail of a block that started on an earlier line
-    while True:
-        begin = PEM_BEGIN.search(line, pos)
-        if begin is None:
-            return " ".join([*keep, line[pos:]])
-        keep.append(line[pos:begin.start()])
-        close = f"-----END {begin.group(1)}-----"
-        at = line.find(close, begin.end())
-        if at < 0:
-            return " ".join(keep)
-        pos = at + len(close)
+    pos, after_begin = 0, False
+    for mark in PEM_MARK.finditer(line):
+        part = line[pos:mark.start()]
+        if not (after_begin and _only_key_bytes(part)):
+            keep.append(part)
+        pos, after_begin = mark.end(), mark.group(1) == "BEGIN"
+    if not (after_begin and _only_key_bytes(line[pos:])):
+        keep.append(line[pos:])
+    return " ".join(keep)
+
+
+def _stray_text(first: str, last: str) -> bool:
+    """Does a block's BEGIN line go on after the marker, or its END line hold something before it?"""
+    begin, end = PEM_BEGIN.search(first), PEM_END.search(last)
+    return bool(begin and first[begin.end():].strip(BESIDE_MARKS)) or bool(end and last[:end.start()].strip(BESIDE_MARKS))
 
 
 @dataclass(frozen=True)
@@ -343,6 +352,8 @@ def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
         # markers is checked like any other line, or code could hide there.
         covered.update(n for n in range(first, last + 1)
                        if n in (first, last) or BASE64_ONLY.fullmatch(lines[n - 1].strip()))
+        if first != last and _stray_text(lines[first - 1], lines[last - 1]):
+            unread.add(first)
         if label in FIXED_LABELS:
             facts.append(_fact(first, "key", label, FIXED_LABELS[label]))
             if not _is_der(body):

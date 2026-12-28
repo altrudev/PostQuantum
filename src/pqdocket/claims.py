@@ -113,6 +113,8 @@ def load_claims(path: Path) -> list[Claim]:
         data = json.loads(path.read_text("utf-8"))
         if set(data) - {"pqdocket_claims_version", "note", "claims"}:
             raise ValueError("it holds something other than claims")
+        if not isinstance(data.get("note", ""), str) or not isinstance(data.get("pqdocket_claims_version", ""), str):
+            raise TypeError("its note and version must be text")
         claims = [Claim(**c) for c in data["claims"]]
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         raise ClaimError(f"{path}: not a valid pqdocket claims file ({exc})") from exc
@@ -218,9 +220,11 @@ def _scope_note(ctx: Context) -> str:
     note = (f"Scope: {s.files_scanned} files read in {ctx.root.name or ctx.root} at evaluation time; "
             "does not cover the internals of dependencies, runtime configuration or deployed services.")
     if ctx.non_code:
-        names = ", ".join(ctx.non_code[:10]) + (f" and {len(ctx.non_code) - 10} more" if len(ctx.non_code) > 10 else "")
-        note += (f" {len(ctx.non_code)} documentation, image or licence file(s) were searched for keys but not read "
+        names = ", ".join(ctx.non_code[:200]) + (f" and {len(ctx.non_code) - 200} more" if len(ctx.non_code) > 200 else "")
+        note += (f" {len(ctx.non_code)} documentation, image or licence file(s) were searched for PEM and SSH keys but not read "
                  f"for algorithm names: {names}.")
+    if ctx.caches:
+        note += f" The usual contents of version-control and cache folders were not read: {', '.join(ctx.caches)}."
     if ctx.dependency_dirs:
         note += f" Dependency folders not read: {', '.join(ctx.dependency_dirs)}."
     if ctx.records:
@@ -229,7 +233,7 @@ def _scope_note(ctx: Context) -> str:
         note += f" The operator states that the CBOM tool read: {', '.join(ctx.covers)}."
     left_out = sorted(_rel(ctx.root, p) for p in ctx.excluded if _inside(ctx.root, p))
     if left_out:
-        shown = ", ".join(left_out[:5]) + (f" and {len(left_out) - 5} more" if len(left_out) > 5 else "")
+        shown = ", ".join(left_out[:200]) + (f" and {len(left_out) - 200} more" if len(left_out) > 200 else "")
         note += f" Not read (claims file, pqdocket's own outputs, --exclude, CBOM inputs): {shown}."
     return note
 
@@ -448,7 +452,7 @@ def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
         raise ClaimError("files changed while they were being checked; run the check again")
     s = ctx.report.summary
     counts = {k: sum(v.verdict == k for v in verdicts) for k in VERDICTS}
-    out: dict[str, Any] = _plain({
+    out: dict[str, Any] = plain({
         "schema_version": VERDICTS_VERSION,
         "tool": {"name": "pqdocket", "version": __version__},
         "evaluated_at": utc_now(),
@@ -470,10 +474,10 @@ def evaluate(claims: list[Claim], ctx: Context) -> dict[str, Any]:
     return out
 
 
-def _plain(value: Any) -> Any:
+def plain(value: Any) -> Any:
     """File names that aren't valid text would stop the verdicts from being saved or signed: spell them out."""
     if isinstance(value, str):
         return value.encode("utf-8", "backslashreplace").decode("utf-8")
     if isinstance(value, dict):
-        return {k: _plain(v) for k, v in value.items()}
-    return [_plain(v) for v in value] if isinstance(value, (list, tuple)) else value
+        return {k: plain(v) for k, v in value.items()}
+    return [plain(v) for v in value] if isinstance(value, (list, tuple)) else value

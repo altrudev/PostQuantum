@@ -14,6 +14,7 @@ from .claims import (
     load_claims,
     merge,
     parse_claim,
+    plain,
     propose,
     save_claims,
 )
@@ -45,7 +46,7 @@ def _say(text: str, err: bool = False) -> None:
 
 
 def _emit(data: dict[str, Any], output: str | None, label: str) -> None:
-    rendered = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    rendered = json.dumps(plain(data), indent=2, ensure_ascii=False) + "\n"
     if output:
         Path(output).write_text(rendered, encoding="utf-8")
         print(f"{label} written to {output}")
