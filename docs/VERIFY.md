@@ -14,6 +14,19 @@ pqdocket version makes for the signed record. Any added script, comment, tag or 
 page's security policy makes it fail, even if the signed data inside is genuine. A page made by a
 different pqdocket version also fails that comparison; check its `.json` copy instead.
 
+Add `--code FOLDER` to check that a folder is the code the verdicts are about. It recomputes the code
+fingerprint in the signed verdicts: SHA-256 of `pqdocket-code-v1\n` and then one row per entry, sorted
+by path: the path, a zero byte, a value and `\n`. The value is a file's SHA-256 in hex, `link ` plus the
+SHA-256 of a symlink's target, `size ` plus the size for files over 1 GB (or past 4 GB in all), or
+`special`. Files left out of the check with `--exclude` are part of it.
+
+Not part of it, and named every time: files the check itself wrote (`left_out`) and the insides of
+dependency folders. A dependency folder that wasn't there at the check, or anything unreadable, is no
+match. The usual contents of `.git` and tool caches are not compared, which the answer says; anything that doesn't belong there is, hooks included. So check, and
+compare, clean checkouts: hooks that Git LFS or a project's tools install in `.git` are not in a fresh clone. Line
+endings count, so compare checkouts made the same way. The Git commit shown is only what the folder's own
+`.git` said.
+
 Get the key ID from the operator (their website, a signed email), never from the record itself:
 without it you know the record is unchanged, not who signed it.
 
@@ -101,7 +114,7 @@ works meanwhile.
 After FreeTSA's certificate expires (2040), add `-attime <stamp time as Unix seconds>` to the
 `-verify` line. pqdocket also refuses tokens that are not strict DER, carry CRLs or unsigned
 attributes, use another hash than SHA-256, or date from before 2025; plain openssl doesn't.
-```
+
 Bitcoin, with the OpenTimestamps client (`pip install opentimestamps-client`), which checks the
 proof against your own Bitcoin node or, with `--no-bitcoin`, shows the block it claims:
 ```bash
@@ -139,6 +152,8 @@ record invalid.
   them, so forging a record needs breaking both (ML-DSA-65 resists quantum computers).
 - Without time stamps, the signing time inside is the signer's own clock. With them, the record
   existed no later than the FreeTSA time and, once checked online, the Bitcoin block's time.
+- They are about the code with the stated fingerprint. A record made with `pqdocket sign` from a saved
+  file says so, because that file could have been edited after the check.
 - It does not mean the verdicts are right: they say what pqdocket found in the files it read.
 
 ## Format (version 1)

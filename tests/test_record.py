@@ -18,6 +18,7 @@ try:
     HAVE_OPENSSL = True
 except R.RecordError:
     HAVE_OPENSSL = False
+RECORD_TAG = re.compile(re.escape(R.RECORD_OPEN) + "(.*?)" + re.escape(R.RECORD_CLOSE), re.DOTALL)
 pytestmark = pytest.mark.skipif(not HAVE_OPENSSL, reason="needs OpenSSL 3.5+ with ML-DSA")
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,7 +154,7 @@ def test_comment_hidden_checker_fails(tmp_path: Path, good: dict[str, Any]) -> N
 
 def test_hidden_record_tag_fails(tmp_path: Path, good: dict[str, Any], keys: Path) -> None:
     html = R.render_html(good)
-    m = R.RECORD_TAG.search(html)
+    m = RECORD_TAG.search(html)
     assert m
     page = tmp_path / "attack.html"
     page.write_text(html[:m.start()] + "<!--" + m.group(0) + "-->" + m.group(0) + html[m.end():], encoding="utf-8")
@@ -314,7 +315,7 @@ def test_page_escapes_script_end_and_sets_csp(tmp_path: Path, keys: Path) -> Non
     result["verdicts"][0]["statement"] = "</script><script>alert(1)</script>"
     page = R.render_html(R.sign(R.make_bundle(result), keys))
     assert page.count("</script>") == 2  # only the record and checker tags
-    m = R.RECORD_TAG.search(page)
+    m = RECORD_TAG.search(page)
     assert m and "<" not in m.group(1) and ">" not in m.group(1)
     assert re.search(r"default-src 'none'; script-src 'sha256-[A-Za-z0-9+/=]+'", page)
     assert "'unsafe-eval'" not in page and "'unsafe-inline'" not in page

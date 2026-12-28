@@ -19,3 +19,6 @@
 - 2026-12-15: The page hashes the embedded canonical bytes as-is (no JS canonicalisation); `pqdocket verify` also reports whether the page's checker code matches its own, since a page can be replaced whole.
 - 2026-12-15: An .html record is valid only if byte-identical to what this pqdocket renders for it; key IDs are full 256-bit SHA-256; records with stamps are refused until stamps are checked - from the independent review.
 - 2026-12-16: Time stamps sit outside the signed bundle and cover the bundle hash plus both signatures; FreeTSA checked with `openssl ts` against the pinned root at the token's own time; OpenTimestamps ported from PWX to Python; Bitcoin headers only with --online, 2 of 3 explorers, PoW floor. A failing stamp invalidates the record; an outage or pending proof does not.
+- 2026-12-28: Verified needs a CBOM the operator passes with --cbom, speaking for every code file (or --cbom-covers, recorded in the verdict) - because evidence can't come from what is being judged, and a CBOM lists only files with findings.
+- 2026-12-28: The claims file picks which claims run; wording, ID and kind are always pqdocket's own, and claims turned off are listed as not checked.
+- 2026-12-28: Word edges in rules are "no letter or digit", not a regex word boundary, so C, Rust and TLS suite names match.

@@ -14,10 +14,11 @@ from .claims import (
     load_claims,
     merge,
     parse_claim,
+    plain,
     propose,
     save_claims,
 )
-from .evidence import gather
+from .evidence import code_ok, compare_code, gather
 from .record import (
     RecordError,
     add_stamps,
@@ -36,8 +37,16 @@ from .scanner import scan_path
 MARKS = {"verified": "[ok]", "partial": "[~]", "unknown": "[?]", "not_compliant": "[x]"}
 
 
+def _say(text: str, err: bool = False) -> None:
+    """Print one line. Names come from the checked folder and from other people's records, so anything
+    that could start a new line or steer the terminal is shown as an escape."""
+    body = text.lstrip("\n")
+    shown = "".join(c if c.isprintable() or (err and c == "\n") else c.encode("unicode_escape").decode() for c in body)
+    print("\n" * (len(text) - len(body)) + shown, file=sys.stderr if err else sys.stdout)
+
+
 def _emit(data: dict[str, Any], output: str | None, label: str) -> None:
-    rendered = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    rendered = json.dumps(plain(data), indent=2, ensure_ascii=False) + "\n"
     if output:
         Path(output).write_text(rendered, encoding="utf-8")
         print(f"{label} written to {output}")
@@ -54,28 +63,30 @@ def _claims_path(target: Path, explicit: str | None) -> Path:
 def _print_verdicts(result: dict[str, Any], details: bool, signing: bool = False) -> None:
     rows = result["verdicts"]
     name = Path(result["target"]).name or result["target"]
-    print(f"pqdocket check - {name} - {len(rows)} claim(s)\n")
+    _say(f"pqdocket check - {name} - {len(rows)} claim(s)")
+    _say("")
     for v in rows:
-        print(f"{MARKS[v['verdict']]} {v['statement']}: {LABELS[v['verdict']]}")
-        print(f"    {v['headline']}")
+        _say(f"{MARKS[v['verdict']]} {v['statement']}: {LABELS[v['verdict']]}")
+        _say(f"    {v['headline']}")
         for line in v["evidence"][: (None if details else 2)]:
-            print(f"    - {line}")
+            _say(f"    - {line}")
         for gap in v["missing"][: (None if details else 1)]:
-            print(f"    Next: {gap['next_step']}")
+            _say(f"    Missing: {gap['what']}")
+            _say(f"    Next: {gap['next_step']}")
         if details:
             for d in v["disproof"]:
-                print(f"    Disproof - {d['check']}: {d['result'].replace('_', ' ')}")
+                _say(f"    Disproof - {d['check']}: {d['result'].replace('_', ' ')}")
                 for f in d["findings"]:
-                    print(f"        {f}")
+                    _say(f"        {f}")
             for lim in v["limitations"]:
-                print(f"    Limits: {lim}")
-        print()
+                _say(f"    Limits: {lim}")
+        _say("")
     counts = ", ".join(f"{n} {LABELS[k].lower()}" for k, n in result["summary"].items() if n)
-    print(f"Summary: {counts or 'no claims enabled'}")
+    _say(f"Summary: {counts or 'no claims enabled'}")
     if not signing:
-        print(result["signing_note"])
+        _say(result["signing_note"])
     if result["inputs"]["cbom_errors"]:
-        print("CBOM files skipped: " + "; ".join(result["inputs"]["cbom_errors"]))
+        _say("CBOM files skipped: " + "; ".join(result["inputs"]["cbom_errors"]))
 
 
 STAMP_HELP = ("also get outside time stamps (FreeTSA and Bitcoin via OpenTimestamps): only a hash is sent, "
@@ -84,26 +95,27 @@ PRIVACY = ("Time stamps: only a hash is sent; FreeTSA, the OpenTimestamps calend
            "Bitcoin explorers see your IP address and that the request comes from pqdocket.")
 
 
-def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, stamp: bool = False) -> None:
+def _write_signed(result: dict[str, Any], record_path: str, keys: str | None, stamp: bool = False,
+                  checked_now: bool = False) -> None:
     folder = Path(keys).expanduser() if keys else default_keys_dir()
-    record = sign(make_bundle(result), folder)
+    record = sign(make_bundle(result, checked_now), folder)
     html = Path(record_path)
     said = []
     if stamp:
-        print(PRIVACY)
+        _say(PRIVACY)
         said = add_stamps(record)
     json_path = write_record(record, html)
     for line in said:
-        print(f"  {line}")
-    print(f"Signed record written to {html} and {json_path}")
-    print(f"Signer key ID: {format_key_id(record['signer']['key_id'])}")
+        _say(f"  {line}")
+    _say(f"Signed record written to {html} and {json_path}")
+    _say(f"Signer key ID: {format_key_id(record['signer']['key_id'])}")
 
 
 def _stamp_existing(path: Path) -> None:
     loaded = load_record(path)
     is_page = path.suffix.lower() in (".html", ".htm")
     sibling = path.with_suffix(".json") if is_page else path.with_suffix(".html")
-    print(PRIVACY)
+    _say(PRIVACY)
     said = merge_stamps(loaded.record, load_record(sibling).record) if sibling.exists() else []
     check = verify(loaded.record)
     if not check.ok:
@@ -112,51 +124,81 @@ def _stamp_existing(path: Path) -> None:
     html = path if is_page else sibling
     json_path = write_record(loaded.record, html)
     for line in said:
-        print(f"  {line}")
-    print(f"Updated {html} and {json_path}")
+        _say(f"  {line}")
+    _say(f"Updated {html} and {json_path}")
 
 
-def _verify(path: Path, key_id: str | None, online: bool = False) -> int:
+def _which_code(verdicts: dict[str, Any], folder: Path | None) -> bool:
+    """Say which code a genuine record is about; with --code, whether `folder` is that code."""
+    inputs = verdicts.get("inputs")
+    code = inputs.get("code") if isinstance(inputs, dict) else None
+    if isinstance(code, dict):
+        _say(f"\nCode checked: {code.get('files')} files, fingerprint {code.get('fingerprint')}")
+        if code.get("git_head"):
+            _say(f"  its .git named commit {code['git_head']} (what the folder said, not checked)")
+        apart = [f"{title}: {', '.join(map(str, code[k]))}" for k, title in (
+            ("exclude", "left out of the check by --exclude"), ("dependency_folders", "dependency folders not read"),
+            ("too_large", "too large to read"), ("left_out", "written by the check itself")) if code_ok(code) and code[k]]
+        if apart:
+            _say("  Not part of the check - " + "; ".join(apart))
+    else:
+        _say("\nCode checked: not recorded (made by an older pqdocket)")
+    if verdicts.get("signed_from") == "file":
+        _say("  Signed from a saved verdicts file, which could have been edited after the check.")
+    if folder is None:
+        if isinstance(code, dict):
+            _say("  To check that a folder is this code: add --code <folder>")
+        return True
+    same, said = compare_code(code, folder)
+    _say(f"{'[ok]' if same else '[x] '} Code: {said}")
+    return same
+
+
+def _verify(path: Path, key_id: str | None, online: bool = False, folder: Path | None = None) -> int:
     if key_id is not None and not key_id.strip():
         raise RecordError("--key-id is empty; give the full key ID the signer published")
     loaded = load_record(path)
     if online and any(isinstance(st, dict) and st.get("type") == "opentimestamps"
                       for st in loaded.record.get("stamps") or []):
-        print("Checking the Bitcoin stamp online: block heights are sent to public explorers.")
+        _say("Checking the Bitcoin stamp online: block heights are sent to public explorers.")
     result = verify(loaded.record, key_id, online=online)
     for name, passed, detail in result.checks:
-        print(f"{'[ok]' if passed else '[x] '} {name}: {detail}")
+        _say(f"{'[ok]' if passed else '[x] '} {name}: {detail}")
     for name, detail in result.notes:
-        print(f"[--] {name}: {detail}")
+        _say(f"[--] {name}: {detail}")
     page_ok = loaded.page in (None, "exact")
     if loaded.page is not None:
-        print("[ok] Page: exactly what this pqdocket makes for the signed record" if page_ok
+        _say("[ok] Page: exactly what this pqdocket makes for the signed record" if page_ok
               else f"[x]  Page: {loaded.page}; what it shows can't be trusted")
     if not loaded.record.get("stamps"):
-        print("[--] Outside time stamps: none (the signing time is the signer's own statement)")
+        _say("[--] Outside time stamps: none (the signing time is the signer's own statement)")
     bundle = result.bundle
     verdicts = bundle.get("verdicts", {}) if isinstance(bundle.get("verdicts"), dict) else {}
     if result.ok:
-        print("\nSigned verdicts:")
+        _say("\nSigned verdicts:")
         for v in verdicts.get("verdicts", []):
             if isinstance(v, dict):
-                print(f"  {LABELS.get(str(v.get('verdict')), v.get('verdict'))}: {v.get('statement')}")
+                _say(f"  {LABELS.get(str(v.get('verdict')), v.get('verdict'))}: {v.get('statement')}")
+    code_ok = _which_code(verdicts, folder) if result.ok else True
+    if result.ok and page_ok and not code_ok:
+        _say("\nNOT VALID FOR THIS FOLDER: the record is genuine, but not shown to be about this code.")
+        return 1
     if result.ok and page_ok:
         parts = [f"existed by {t:%Y-%m-%d %H:%M:%S} UTC ({n})" for n, t in result.existed_by]
         if result.bitcoin:
             parts.append(f"in Bitcoin block {result.bitcoin.height}, mined around "
                          f"{result.bitcoin.mined:%Y-%m-%d %H:%M} UTC")
         when = "; ".join(parts) if parts else f"signed at {bundle.get('created_at', '?')} (signer's clock)"
-        print(f"\nValid: unchanged since signing, signed by key {format_key_id(result.key_id)}, {when}.")
+        _say(f"\nValid: unchanged since signing, signed by key {format_key_id(result.key_id)}, {when}.")
         if not result.key_pinned:
-            print("Who signed it is not checked: pass --key-id with the ID the signer gave you.")
+            _say("Who signed it is not checked: pass --key-id with the ID the signer gave you.")
         return 0
     if result.ok:
-        print("\nNOT VALID AS A PAGE: the first signed record found in the file is genuine (verdicts above), "
+        _say("\nNOT VALID AS A PAGE: the first signed record found in the file is genuine (verdicts above), "
               "but the page was changed, so what a browser shows may differ. Use the .json copy or the "
               "verdicts printed here.")
         return 1
-    print("\nNOT VALID: " + "; ".join(result.problems))
+    _say("\nNOT VALID: " + "; ".join(result.problems))
     return 1
 
 
@@ -170,6 +212,9 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--claims", help=f"claims file (default: {CLAIMS_FILE} in the target folder)")
     check.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                        help='leave files out, relative to the target, e.g. "tests/**" (repeatable)')
+    check.add_argument("--cbom-covers", action="append", default=[], metavar="GLOB",
+                       help='files you know the --cbom tool read, e.g. "src/**" (repeatable); a CBOM lists only '
+                            "files where it found something, and your statement is written into the verdict")
     check.add_argument("--no-save", action="store_true", help="do not create or update the claims file")
     check.add_argument("--details", action="store_true", help="show all evidence, disproof checks and limits")
     check.add_argument("--output", help="write the full verdicts as JSON")
@@ -195,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     vf = sub.add_parser("verify", help="Check a signed record (.html or .json)")
     vf.add_argument("record")
     vf.add_argument("--key-id", help="the signer key ID you expect (get it from the signer, not the record)")
+    vf.add_argument("--code", metavar="FOLDER", help="also check that this folder is the code that was checked")
     vf.add_argument("--online", action="store_true",
                     help="also check the Bitcoin time stamp against block headers from public explorers")
 
@@ -218,9 +264,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "keygen":
             keys = Path(args.keys).expanduser() if args.keys else default_keys_dir()
             public = keygen(keys)
-            print(f"Signing key made in {keys} (Ed25519 + ML-DSA-65). Keep the .pem files private.")
-            print(f"Key ID: {format_key_id(public['key_id'])}")
-            print("Publish this key ID where people who check your records can find it.")
+            _say(f"Signing key made in {keys} (Ed25519 + ML-DSA-65). Keep the .pem files private.")
+            _say(f"Key ID: {format_key_id(public['key_id'])}")
+            _say("Publish this key ID where people who check your records can find it.")
         elif args.command == "sign":
             result = json.loads(Path(args.verdicts).read_text("utf-8"))
             if not isinstance(result, dict) or "verdicts" not in result:
@@ -229,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "stamp":
             _stamp_existing(Path(args.record))
         elif args.command == "verify":
-            return _verify(Path(args.record), args.key_id, args.online)
+            return _verify(Path(args.record), args.key_id, args.online, Path(args.code) if args.code else None)
         elif args.command == "import":
             _emit(import_cboms(args.cboms).to_dict(), args.output, "Inventory")
         elif args.command == "scan":
@@ -243,8 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             claims, added = merge(load_claims(path), [new])
             save_claims(path, claims)
             state = "Added" if added else "Already present"
-            print(f"Understood as: {new.statement}  [{new.template}, {new.scope['kind']}]")
-            print(f"{state} in {path}. Run: pqdocket check")
+            _say(f"Understood as: {new.statement}  [{new.template}, {new.scope['kind']}]")
+            _say(f"{state} in {path}. Run: pqdocket check")
         else:
             target = Path(args.target).expanduser().resolve()
             path = _claims_path(target, args.claims)
@@ -252,24 +298,34 @@ def main(argv: list[str] | None = None) -> int:
             if args.sign:
                 record = Path(args.record)
                 exclude |= {record, record.with_suffix(".json")}
-            ctx = gather(target, [Path(p) for p in args.cbom], exclude=exclude, exclude_globs=args.exclude)
+            if args.cbom_covers and not args.cbom:
+                raise ClaimError("--cbom-covers says what the --cbom tool read, so it needs --cbom")
+            out = Path(args.output) if args.output else None
+            if out and out.is_symlink() and out.parent.resolve().is_relative_to(target):
+                raise ClaimError(f"{out} is a symlink inside the checked folder; choose another --output")
+            ctx = gather(target, [Path(p) for p in args.cbom], exclude=exclude, exclude_globs=args.exclude,
+                         cbom_covers=args.cbom_covers)
             claims, added = merge(load_claims(path), propose(ctx))
             if not args.no_save and (added or not path.exists()):
                 save_claims(path, claims)
-                print(f"Saved {len(added)} new claim(s) to {path}\n")
+                _say(f"Saved {len(added)} new claim(s) to {path}")
+                _say("")
             result = evaluate(claims, ctx)
             _print_verdicts(result, args.details, args.sign)
             if args.output:
                 Path(args.output).write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n",
                                              encoding="utf-8")
-                print(f"Verdicts written to {args.output}")
+                _say(f"Verdicts written to {args.output}")
             if args.sign:
-                _write_signed(result, args.record, args.keys, args.stamp)
+                _write_signed(result, args.record, args.keys, args.stamp, checked_now=True)
     except BrokenPipeError:  # output piped into e.g. `head`
         return 0
+    except RecursionError:
+        _say("pqdocket: error: a file is nested too deeply to read", err=True)
+        return 2
     except (OSError, ValueError) as exc:  # CbomError, ClaimError and RecordError are ValueErrors
         kind = ("import" if isinstance(exc, CbomError) else "claim" if isinstance(exc, ClaimError)
                 else "record" if isinstance(exc, RecordError) else "error")
-        print(f"pqdocket: {kind}: {exc}", file=sys.stderr)
+        _say(f"pqdocket: {kind}: {exc}", err=True)
         return 2
     return 0
