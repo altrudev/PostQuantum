@@ -30,8 +30,8 @@ def _project(tmp_path: Path, files: dict[str, str]) -> Path:
     return tmp_path
 
 
-def _check(root: Path, cboms: list[Path] | None = None) -> dict[str, Any]:
-    ctx = gather(root, cboms or [], exclude={root / CLAIMS_FILE})
+def _check(root: Path, cboms: list[Path] | None = None, covers: list[str] | None = None) -> dict[str, Any]:
+    ctx = gather(root, cboms or [], exclude={root / CLAIMS_FILE}, cbom_covers=covers)
     result = evaluate(propose(ctx), ctx)
     jsonschema.Draft202012Validator(SCHEMA, format_checker=jsonschema.FormatChecker()).validate(result)
     return result
@@ -126,20 +126,20 @@ def test_verified_needs_cbom_scan_and_full_coverage(tmp_path: Path) -> None:
     root = _project(tmp_path, {
         "src/app.py": 'kem = oqs.KeyEncapsulation("ML-KEM-768")\n',
         "requirements.txt": "oqs-python==0.12\n"})
-    _cbom(root / "app.cdx.json", [_algo("ML-KEM-768", "ML-KEM", "kem"),
+    cbom = _cbom(root / "app.cdx.json", [_algo("ML-KEM-768", "ML-KEM", "kem"),
                                   _algo("AES-256-GCM", "AES", "ae")])
-    result = _check(root)
-    assert result["inputs"]["cbom_sources"]  # discovered in the folder
+    result = _check(root, [cbom], ["**/*.py"])
+    assert result["inputs"]["cbom_sources"]  # given by the operator
     assert _verdict(result, NKE)["verdict"] == "verified"
     assert _verdict(result, "uses-ml-kem")["verdict"] == "verified"
 
 
 def test_unscanned_files_block_verified(tmp_path: Path) -> None:
     root = _project(tmp_path, {"src/app.py": "print(1)\n", "notes.bin": "xx"})
-    _cbom(root / "app.cdx.json", [_algo("AES-256-GCM", "AES", "ae")])
-    v = _verdict(_check(root), NKE)
+    cbom = _cbom(root / "app.cdx.json", [_algo("AES-256-GCM", "AES", "ae")])
+    v = _verdict(_check(root, [cbom]), NKE)
     assert v["verdict"] == "partial"
-    assert "notes.bin" in v["missing"][0]["what"]
+    assert any("notes.bin" in g["what"] for g in v["missing"])
 
 
 def test_cbom_key_exchange_is_counter_evidence(tmp_path: Path) -> None:
@@ -174,7 +174,7 @@ def test_claims_file_lifecycle(tmp_path: Path, capsys: pytest.CaptureFixture[str
     out = capsys.readouterr().out
     claims = load_claims(claims_path)
     assert len(claims) == 3 and not claims[1].enabled
-    assert "uses ML-KEM" not in out.split("Summary")[0].replace("hybrid ML-KEM", "")
+    assert "uses ML-KEM: Unknown" in out and "turned off in the claims file" in out  # listed, never hidden
     assert "api.example.com:443 negotiates hybrid ML-KEM: Unknown" in out
 
 
@@ -227,16 +227,16 @@ def test_exclude_globs_leave_files_out(tmp_path: Path) -> None:
 
 def test_cbom_pointing_elsewhere_does_not_unlock_verified(tmp_path: Path) -> None:
     root = _project(tmp_path, {"a.py": "x = 1\n"})
-    _cbom(root / "bom.json", [_algo("SHA-256", "SHA-2", "hash", location="src/app.py")])
-    v = _verdict(_check(root), NKE)
+    cbom = _cbom(root / "bom.json", [_algo("SHA-256", "SHA-2", "hash", location="src/app.py")])
+    v = _verdict(_check(root, [cbom]), NKE)
     assert v["verdict"] == "partial"
     assert "not here" in v["missing"][0]["what"]
 
 
 def test_falcon_from_cbom_is_capped_at_partial(tmp_path: Path) -> None:
     root = _project(tmp_path, {"src/app.py": "x = 1\n", "package.json": '{"d": {"@noble/post-quantum": "1"}}\n'})
-    _cbom(root / "x.cdx.json", [_algo("Falcon-512", "Falcon", "signature")])
-    v = _verdict(_check(root), "uses-pqc-signatures")
+    cbom = _cbom(root / "x.cdx.json", [_algo("Falcon-512", "Falcon", "signature")])
+    v = _verdict(_check(root, [cbom]), "uses-pqc-signatures")
     assert v["verdict"] == "partial"
     assert any("FIPS 206" in g["what"] for g in v["missing"])
 
@@ -263,8 +263,8 @@ def test_symlinks_are_reported_not_ignored(tmp_path: Path) -> None:
     (outside / "real.py").write_text("ECDH\n", encoding="utf-8")
     (root / "kex.py").symlink_to(outside / "real.py")
     (root / "lib").symlink_to(outside, target_is_directory=True)
-    _cbom(root / "app.cdx.json", [_algo("AES", "AES", "ae", location="a.py")])
-    v = _verdict(_check(root), NKE)
+    cbom = _cbom(root / "app.cdx.json", [_algo("AES", "AES", "ae", location="a.py")])
+    v = _verdict(_check(root, [cbom]), NKE)
     assert v["verdict"] == "partial"
     assert "symlink" in v["missing"][0]["what"]
 
@@ -305,8 +305,8 @@ def test_oversized_files_in_checks_are_gaps(tmp_path: Path, monkeypatch: pytest.
     from pqdocket import evidence
     monkeypatch.setattr(evidence, "MAX_TEXT_BYTES", 10)
     root = _project(tmp_path, {"a.py": "x = 1\n", "Dockerfile": "FROM x\n" * 5 + "RUN openssl dhparam 2048\n"})
-    _cbom(root / "app.cdx.json", [_algo("AES", "AES", "ae", location="a.py")])
-    v = _verdict(_check(root), NKE)
+    cbom = _cbom(root / "app.cdx.json", [_algo("AES", "AES", "ae", location="a.py")])
+    v = _verdict(_check(root, [cbom]), NKE)
     assert v["verdict"] != "verified"
 
 

@@ -32,11 +32,13 @@ pqdocket check .
 ```
 pqdocket works out which post-quantum migration claims apply to the folder (for example "no classical key establishment" or "uses ML-KEM"), checks each one, and tries to disprove it by looking where the scan itself does not: key files, Dockerfiles and deploy scripts, TLS group lists, dependency files. Each claim gets one of four verdicts: **Verified**, **Partly shown**, **Unknown** or **Not met**, with the evidence and the next step for every gap.
 
-- The claims are saved to `pqdocket-claims.json`, so the next run checks the same things. Set `"enabled": false` on a claim to turn it off.
+- The claims are saved to `pqdocket-claims.json`, so the next run checks the same things. Set `"enabled": false` on a claim to turn it off; it is then listed as not checked. The file only says which claims to check: their wording is always pqdocket's own.
 - Add a claim pqdocket can't guess, in plain English: `pqdocket claim "api.example.com uses hybrid ML-KEM"`.
-- Text matching alone never reaches **Verified**. Add a CBOM from a language-aware scanner (`--cbom file`, or put it in the top folder) for that; the CBOM must describe files that exist in this folder.
-- Nothing is skipped silently: symlinks, unreadable folders, files of unknown types and files too large to read are listed as gaps and block **Verified**. Dependency folders (`node_modules`, `.venv`, `vendor`) are named in the limits.
-- `--exclude "tests/**"` leaves folders out; `--details` shows every disproof check; `--output pqdocket-verdicts.json` writes the full result (schema `schemas/verdicts.schema.json`).
+- Text matching alone never reaches **Verified**. Give it a CBOM from a language-aware scanner with `--cbom file`. A CBOM that is merely lying in the folder comes from what is being checked, so it can count against a claim but never for it.
+- The CBOM must speak for every code file. CBOMs list only files where something was found, so if your tool read the rest and found nothing, say so with `--cbom-covers "src/**"`; your statement is written into the verdict.
+- Assets, keys and certificates pqdocket can't classify or read block **Verified**.
+- Nothing is skipped silently: symlinks, unreadable folders, files of unknown types and files too large to read are listed as gaps and block **Verified**. Files that say they are pqdocket's own output are not read, and are listed as gaps unless you `--exclude` them. Dependency folders (`node_modules`, `.venv`, `vendor`) are named in the limits.
+- `--exclude "tests/**"` leaves folders out, and a **Verified** headline says how many files; `--details` shows every disproof check; `--output pqdocket-verdicts.json` writes the full result (schema `schemas/verdicts.schema.json`).
 - Results are unsigned unless you ask for a signed record (below).
 
 ## Signed records

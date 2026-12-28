@@ -89,16 +89,16 @@ def scan_path(target: str | Path, exclude: frozenset[Path] = frozenset(),
             continue
         relative = str(path.relative_to(root)) if root.is_dir() else path.name
         digest = hashlib.sha256(raw).hexdigest()
-        try:
-            content = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            # Binary DER certificates and keys are parsed; any other binary file is skipped.
-            facts = der_file_facts(raw) if path.suffix.lower() in KEY_FILE_SUFFIXES else []
-            if not facts:
-                summary.files_skipped += 1
-                continue
+        # Binary DER certificates and keys are parsed, tried first: their bytes can happen to be valid text.
+        facts = der_file_facts(raw) if path.suffix.lower() in KEY_FILE_SUFFIXES else []
+        if facts:
             summary.files_scanned += 1
             findings.extend(_key_finding(f, relative, digest) for f in facts)
+            continue
+        try:
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError:  # any other binary file is skipped
+            summary.files_skipped += 1
             continue
         summary.files_scanned += 1
         facts, covered = pem_facts(content)

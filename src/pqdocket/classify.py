@@ -61,12 +61,16 @@ _MARGIN_PRIMITIVES = {"hash", "mac", "kdf", "drbg", "block-cipher", "stream-ciph
                       "key-wrap"}
 
 
+_FAMILIES_FOLDED = {name.lower(): relevance for name, relevance in FAMILIES.items()}
+
+
 def classify(family: str | None, name: str, parameter_set: str | None = None,
              primitive: str | None = None) -> tuple[str, str]:
     """Return (quantum_relevance, basis) for one algorithm-like asset."""
     if family:
-        if family in FAMILIES:
-            return FAMILIES[family], f"algorithmFamily:{family}"
+        known = _FAMILIES_FOLDED.get(family.strip().lower())
+        if known is not None:
+            return known, f"algorithmFamily:{family}"
         return UNKNOWN, f"algorithmFamily:{family} (not recognized)"
     if _CLASSICAL_KEY_NAMES.match(name.strip()):
         return SHOR, f"name:{name}"

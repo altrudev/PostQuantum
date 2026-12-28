@@ -31,7 +31,7 @@ Each template names its scope and the evidence required for `verified`. Anything
 
 | Template | Scope | Required for `verified` | Cannot reach `verified` from |
 |---|---|---|---|
-| `no-classical-key-transport` | A repository at a commit | Inventory from a language-aware source (CBOM or parser), coverage report showing every in-scope file was analysed, no RSA/DH/ECDH key-establishment records in reachable code | Lexical scan alone; partial coverage |
+| `no-classical-key-transport` | A repository at a commit | Inventory from a language-aware source (CBOM or parser), coverage of every in-scope code file (pointed at by a CBOM the operator supplied, or covered by the operator's recorded statement of what the tool read), no RSA/DH/ECDH key-establishment records in reachable code | Lexical scan alone; partial coverage; a CBOM found in the checked folder; unclassified assets or unreadable keys |
 | `uses-mlkem-provider` | A build or release | Dependency/lockfile evidence of an ML-KEM provider with version, parameter set, and a call site linked to it | Manifest entry alone; name match alone |
 | `negotiates-hybrid-mlkem` | A named endpoint on a date | Observed handshake showing the hybrid group negotiated (e.g. X25519MLKEM768), server configuration evidence, collector version and allowlist entry | Source or dependency evidence alone |
 

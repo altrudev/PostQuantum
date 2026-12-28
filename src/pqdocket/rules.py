@@ -20,36 +20,52 @@ class Rule:
 SHOR = "vulnerable_to_large_scale_shor"
 PQC = "standardized_pqc_candidate"
 
+# Word edges are written out as "no letter or digit here": a regex word boundary counts "_" as part of a
+# word, so it would miss ECDH_compute_key, EVP_PKEY_X25519 and TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384.
+
 RULES = (
     Rule("PQC-KEYEX-001", "RSA reference",
-         re.compile(r"(?:\b|(?<=with))RSA(?:_|\b|[0-9]|(?=Public|Private|Key|OAEP|PSS|Padding))|\bRSA(?:SSA|ES)\b|\b(?:RS|PS)(?:256|384|512)\b", re.IGNORECASE),
+         re.compile(r"(?i:(?:(?<![A-Za-z0-9])|(?<=with))RSA(?:(?![A-Za-z0-9])|[0-9]|(?=Public|Private|Key|OAEP|PSS|Padding)))"
+                    r"|(?i:\bRSA(?:SSA|ES)\b|\b(?:RS|PS)(?:256|384|512)\b)|(?<=[a-z])RSA(?=[A-Z][a-z]|[^A-Za-z]|$)"),
          "public_key", "RSA", SHOR, "high",
          "RSA relies on integer factorization and is quantum-vulnerable under Shor's algorithm.",
          "Trace RSA use by operation: key transport, signatures, certificates, JWT, or legacy "
          "compatibility."),
     Rule("PQC-SIG-001", "ECDSA reference",
-         re.compile(r"(?:\b|(?<=with))ECDSA\b|\bES(?:256K?|384|512)\b", re.IGNORECASE),
+         re.compile(r"(?i:(?:(?<![A-Za-z0-9])|(?<=with))ECDSA(?![A-Za-z0-9])|\bES(?:256K?|384|512)\b)"
+                    r"|(?<=[a-z])ECDSA(?=[A-Z][a-z]|[^A-Za-z]|$)|(?<![A-Za-z0-9])ECDSA(?=[A-Z][a-z])"),
          "signature", "ECDSA", SHOR, "high",
          "ECDSA relies on elliptic-curve discrete logarithms.",
          "Inventory signing, certificate, JWT, code-signing, and identity use."),
-    Rule("PQC-KEYEX-002", "ECDH reference", re.compile(r"\bECDHE?\b|\bX25519\b|\bX448\b", re.IGNORECASE),
+    Rule("PQC-KEYEX-002", "ECDH reference", re.compile(r"(?i:(?<![A-Za-z0-9])ECDHE?(?![A-Za-z0-9]))|(?<=[a-z])ECDHE?(?=[A-Z][a-z]|[^A-Za-z]|$)"
+                    r"|(?<![A-Za-z0-9])ECDHE?(?=[A-Z][a-z])|(?i:EC[-_]?Diffie[-_ ]?Hellman)"
+                    r"|(?i:(?<![A-Za-z0-9])X(?:25519|448)(?![0-9]|[-_]?(?:ML-?KEM|Kyber)))"
+                    r"|(?i:\bcurve25519-sha256\b)|Curve25519\.KeyAgreement|[\"']XDH[\"']"
+                    r"|(?<![A-Za-z0-9])crypto_(?:box|kx|scalarmult(?!_ed25519))(?![a-z])|\bnacl\.(?:box|public)\b"),
          "key_establishment", "ECDH", SHOR, "high",
          "Elliptic-curve Diffie-Hellman is quantum-vulnerable under Shor's algorithm.",
          "Trace negotiated key exchange and assess ML-KEM integration and hybrid transition "
          "requirements."),
     Rule("PQC-KEYEX-003", "Finite-field Diffie-Hellman reference",
-         re.compile(r"(?i:\bDiffie[-_ ]?Hellman\b|\bffdhe(?:2048|3072|4096|6144|8192)\b"
-                    r"|\bdh\.generate_parameters\b)|\bDHE?\b"),
+         re.compile(r"(?i:(?<!EC)(?<!EC[-_])Diffie[-_ ]?Hellman|\bffdhe(?:2048|3072|4096|6144|8192)\b"
+                    r"|\bdh\.generate_parameters\b)|(?<![A-Za-z0-9])DHE?(?![A-Za-z0-9])"),
          "key_establishment", "DH", SHOR, "high",
          "Finite-field Diffie-Hellman relies on discrete logarithms and is quantum-vulnerable.",
          "Trace negotiated groups and key exchange; plan ML-KEM or hybrid replacement."),
     Rule("PQC-EC-001", "Elliptic-curve parameter reference",
-         re.compile(r"\bsecp(?:256|384|521)r1\b|\bsecp256k1\b|\bprime256v1\b"
-                    r"|\bP-(?:256|384|521)\b", re.IGNORECASE),
+         re.compile(r"(?<![A-Za-z0-9])(?:secp(?:256|384|521)r1|secp256k1|prime256v1|brainpoolP[0-9]{3}[rt]1"
+                    r"|(?:Curve)?P[-_]?(?:256|384|521)|curve(?:25519|448))(?![A-Za-z0-9])"
+                    r"|getInstance\(\s*[\"']EC[\"']|(?<![A-Za-z0-9])EVP_PKEY_EC(?![A-Za-z0-9])|\bEC_KEY_", re.IGNORECASE),
          "public_key", "Elliptic curve", SHOR, "high",
          "A named classical curve indicates ECDH or ECDSA, both quantum-vulnerable.",
          "Determine whether the curve is used for key establishment or signatures."),
-    Rule("PQC-SIG-002", "EdDSA reference", re.compile(r"\bEd(?:25519|448|DSA)\b", re.IGNORECASE),
+    Rule("PQC-KEYEX-004", "Key agreement call",
+         re.compile(r"(?<![A-Za-z0-9])KeyAgreement(?![a-z])|\b(?:EVP_PKEY|openssl_pkey)_derive(?![A-Za-z0-9])"
+                    r"|(?i:\bWireGuard\b)"),
+         "public_key", "Key agreement", SHOR, "high",
+         "A key-agreement call or product; almost all are classical, but the algorithm is not on this line.",
+         "Find which algorithm the call uses; plan ML-KEM or a hybrid if it is DH, ECDH or X25519."),
+    Rule("PQC-SIG-002", "EdDSA reference", re.compile(r"(?<![A-Za-z0-9])Ed(?:(?:25519|448)(?![0-9])|DSA(?![A-Za-z0-9]))", re.IGNORECASE),
          "signature", "EdDSA", SHOR, "high",
          "EdDSA uses elliptic-curve discrete-logarithm security.",
          "Identify signing and verification paths; assess post-quantum signature migration."),

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .classify import RELEVANCE_VALUES, UNKNOWN, classify, worst
+from .classify import RELEVANCE_VALUES, SHOR, UNKNOWN, classify, worst
 from .inventory import (
     INVENTORY_SCHEMA_VERSION,
     Inventory,
@@ -137,10 +137,7 @@ def _record(c: dict[str, Any], index: int, source: SourceDocument,
         if ref not in refs:
             refs.append(ref)
 
-    own = _pqdocket_relevance(c)
-    if own:
-        relevance, basis = own, "pqdocket:quantum_relevance property"
-    elif asset_type == "algorithm" or not refs:
+    if asset_type == "algorithm" or not refs:
         relevance, basis = classify(family, name, parameter_set, primitive)
     else:
         found = [_classify_component(by_ref[r]) for r in refs if r in by_ref]
@@ -149,6 +146,10 @@ def _record(c: dict[str, Any], index: int, source: SourceDocument,
                  else "referenced assets not in this CBOM")
         if relevance == UNKNOWN:  # fall back to the asset's own name, e.g. "RSA-2048" key
             relevance, basis = classify(None, name, parameter_set)
+    # pqdocket's own label: read only from a CBOM pqdocket wrote, and never to clear a classical family.
+    own = _pqdocket_relevance(c) if source.tools and all(t.split()[0] == "pqdocket" for t in source.tools) else None
+    if own and (own == SHOR or not (family and relevance == SHOR)):
+        relevance, basis = own, "pqdocket:quantum_relevance property"
 
     seed = f"{source.sha256}:{c.get('bom-ref') or index}"
     return InventoryRecord(

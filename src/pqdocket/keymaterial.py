@@ -82,7 +82,12 @@ def pem_blocks(lines: list[str]) -> Iterator[tuple[int, int, str, str]]:
     """
     start, label, body = 0, "", list[str]()
     for number, line in enumerate(lines, 1):
-        begin = PEM_BEGIN.search(line)
+        inline, begin = _inline_blocks(line)
+        for name, text in inline:
+            yield number, number, name, text
+        if inline and not begin:
+            start = 0
+            continue
         if begin:
             start, label, body = number, begin.group(1).strip(), []
             continue
@@ -96,6 +101,46 @@ def pem_blocks(lines: list[str]) -> Iterator[tuple[int, int, str, str]]:
             start = 0
         elif line.strip() and ":" not in line:  # skip RFC 1421 headers such as Proc-Type
             body.append(line.strip())
+
+
+def _inline_blocks(line: str) -> tuple[list[tuple[str, str]], re.Match[str] | None]:
+    """Whole blocks on one line (a key in a JSON string), as (label, base64 body), and the first BEGIN
+    with no END on its line. Each search starts where the last one ended, so it is linear."""
+    found: list[tuple[str, str]] = []
+    pos = 0
+    while True:
+        begin = PEM_BEGIN.search(line, pos)
+        if begin is None:
+            return found, None
+        end = f"-----END {begin.group(1)}-----"
+        at = line.find(end, begin.end())
+        if at < 0:
+            return found, begin
+        body = line[begin.end():at]
+        for mark in ("\\\\n", "\\\\r", "\\n", "\\r"):  # line breaks escaped once or twice
+            body = body.replace(mark, "")
+        found.append((begin.group(1).strip(), "".join(body.replace("\\/", "/").split())))
+        pos = at + len(end)
+
+
+def _beside_blocks(line: str) -> str:
+    """The line without its key blocks: code next to a key is still checked, key bytes are not."""
+    keep: list[str] = []
+    pos = 0
+    end = PEM_END.search(line)
+    begin = PEM_BEGIN.search(line)
+    if end and (begin is None or end.start() < begin.start()):
+        pos = end.end()  # the tail of a block that started on an earlier line
+    while True:
+        begin = PEM_BEGIN.search(line, pos)
+        if begin is None:
+            return " ".join([*keep, line[pos:]])
+        keep.append(line[pos:begin.start()])
+        close = f"-----END {begin.group(1)}-----"
+        at = line.find(close, begin.end())
+        if at < 0:
+            return " ".join(keep)
+        pos = at + len(close)
 
 
 @dataclass(frozen=True)
@@ -270,8 +315,20 @@ def pem_facts(text: str) -> tuple[list[KeyFact], set[int]]:
 
     Covered lines are kept away from the lexical rules so key bytes never reach an excerpt.
     """
+    facts, covered, _ = _pem_scan(text)
+    return facts, covered
+
+
+def unread_keys(text: str) -> list[int]:
+    """Lines with a key or certificate marker whose algorithm could not be read (encrypted, damaged,
+    unfinished or of a kind pqdocket doesn't know). They are unknown, never clean."""
+    return sorted(_pem_scan(text)[2]) if "-----BEGIN " in text else []
+
+
+def _pem_scan(text: str) -> tuple[list[KeyFact], set[int], set[int]]:
     facts: list[KeyFact] = []
     covered: set[int] = set()
+    unread: set[int] = set()
     lines = text.splitlines()
     for first, last, label, body in pem_blocks(lines):
         covered.update(range(first, last + 1))
@@ -281,6 +338,7 @@ def pem_facts(text: str) -> tuple[list[KeyFact], set[int]]:
         try:
             der = base64.b64decode(body, validate=True)
         except (binascii.Error, ValueError):
+            unread.add(first)
             continue
         if label == "OPENSSH PRIVATE KEY":
             try:
@@ -289,8 +347,13 @@ def pem_facts(text: str) -> tuple[list[KeyFact], set[int]]:
                 key_type = None
             if key_type is not None and key_type in SSH_TYPES:
                 facts.append(_fact(first, "key", label, SSH_TYPES[key_type], key_type))
+            else:
+                unread.add(first)
             continue
-        facts.extend(_der_facts(first, label, der))
+        found, complete = _der_read(first, label, der)
+        facts.extend(found)
+        if not complete:
+            unread.add(first)
     # Lines starting a PEM block that never ends (truncated file) are still kept away from rules.
     in_block = False
     for number, line in enumerate(lines, 1):
@@ -300,7 +363,9 @@ def pem_facts(text: str) -> tuple[list[KeyFact], set[int]]:
         stripped = line.strip()
         base64_line = re.fullmatch(r"[A-Za-z0-9+/=]+", stripped) is not None
         if PEM_BEGIN.search(line) or (in_block and base64_line) or (base64_line and len(stripped) >= 40):
-            in_block = in_block or bool(PEM_BEGIN.search(line))
+            if PEM_BEGIN.search(line):
+                in_block = True
+                unread.add(number)
             covered.add(number)
             continue
         in_block = False
@@ -308,15 +373,21 @@ def pem_facts(text: str) -> tuple[list[KeyFact], set[int]]:
         if ssh:
             covered.add(number)
             facts.append(_fact(number, "key", "", SSH_TYPES[ssh.group(1)], ssh.group(1)))
-    return facts, covered
+    return facts, covered, unread
 
 
-def _der_facts(line: int, label: str, der: bytes) -> list[KeyFact]:
+def _der_read(line: int, label: str, der: bytes) -> tuple[list[KeyFact], bool]:
+    """Facts, and whether every algorithm in the object was recognised."""
     try:
         parsed = parse_der(label, der)
     except (DerError, IndexError):
-        return []
-    return [_fact(line, kind, label, info) for kind, _, info in parsed if info is not None]
+        return [], False
+    facts = [_fact(line, kind, label, info) for kind, _, info in parsed if info is not None]
+    return facts, bool(parsed) and len(facts) == len(parsed)
+
+
+def _der_facts(line: int, label: str, der: bytes) -> list[KeyFact]:
+    return _der_read(line, label, der)[0]
 
 
 def der_file_facts(raw: bytes) -> list[KeyFact]:
@@ -334,3 +405,7 @@ def iter_lines_outside(text: str, covered: set[int]) -> Iterator[tuple[int, str]
     for number, line in enumerate(text.splitlines(), 1):
         if number not in covered:
             yield number, line
+        elif "-----BEGIN " in line or "-----END " in line:
+            beside = _beside_blocks(line)
+            if beside.strip():
+                yield number, beside

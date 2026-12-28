@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .cbom import CbomError, load_cbom
 from .inventory import InventoryRecord, SourceDocument
+from .keymaterial import unread_keys
 from .models import Finding, ScanReport
 from .record import is_record_file
 from .scanner import BUILD_FILE, EXTENSIONS, KEY_FILE_NAMES, KEY_FILE_SUFFIXES, scan_path
@@ -30,13 +31,13 @@ IGNORED_DIRS = {".git", ".hg", ".svn", "__pycache__", ".pytest_cache", ".mypy_ca
 # Folders holding third-party dependencies: out of scope, but always named in the limits.
 DEPENDENCY_DIRS = {"node_modules", ".venv", "venv", "vendor", "site-packages"}
 
-# Lexical rules that show classical key establishment for certain, or only possibly
-# (RSA and named curves are also used for signatures).
-DEFINITE_KE_RULES = {"PQC-KEYEX-002", "PQC-KEYEX-003"}
-POSSIBLE_KE_RULES = {"PQC-KEYEX-001", "PQC-EC-001"}
+# Programming languages: text matching alone can't clear these, so for Verified a CBOM must speak for each file.
+CODE_SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".java", ".kt", ".go",
+                 ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".swift"}
 KE_PRIMITIVES = {"key-agree", "kem", "pke"}
 KE_FAMILIES = {"RSAES-OAEP", "RSAES-PKCS1", "ECDH", "FFDH", "ECIES", "MQV", "X3DH", "ElGamal"}
 SHOR = "vulnerable_to_large_scale_shor"
+UNKNOWN = "unknown"
 
 NON_CODE_SUFFIXES = {".md", ".rst", ".txt", ".adoc", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
                      ".webp", ".pdf", ".csv", ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".mp4", ".wav"}
@@ -61,19 +62,26 @@ class Context:
     report: ScanReport
     cbom_sources: list[SourceDocument]
     records: list[InventoryRecord]            # all assets from other tools' CBOMs
-    usable_records: list[InventoryRecord]     # those whose occurrences point at files here
+    usable_records: list[InventoryRecord]     # those the operator gave that point at files here
     cbom_errors: list[str]
     files: list[Path]                         # every file considered (after exclusions)
     uncovered: list[str]                      # things nothing read: unknown types, symlinks, ...
     dependency_dirs: list[str]
     non_code: int
     excluded: frozenset[Path] = frozenset()
+    left_by_operator: int = 0                 # files the operator's --exclude left out
+    unspoken: list[str] = field(default_factory=list)  # code files no CBOM and no --cbom-covers speaks for
+    covers: list[str] = field(default_factory=list)    # the operator's --cbom-covers patterns
+    folder_cbom: bool = False                 # a CBOM was found in the folder but not given with --cbom
     unread: set[str] = field(default_factory=set)      # files a check could not read
     _cache: dict[str, list[Hit]] = field(default_factory=dict)
 
     @property
     def external_cbom(self) -> bool:
-        """True only if another tool's CBOM describes files that exist in this folder."""
+        """True only if a CBOM the operator gave, from another tool, describes files in this folder.
+
+        A CBOM merely found in the folder comes from what is being checked: it can count against a
+        claim, never for it."""
         return bool(self.usable_records)
 
     @property
@@ -88,6 +96,12 @@ class Context:
     @property
     def coverage_gaps(self) -> int:
         return self.report.summary.files_skipped + len(self.gaps)
+
+    @property
+    def unclassified(self) -> list[InventoryRecord]:
+        """CBOM assets whose algorithm is unknown and that aren't signatures, hashes or MACs."""
+        return [r for r in self.records if r.quantum_relevance == UNKNOWN
+                and r.primitive not in {"signature", "hash", "mac"} | KE_PRIMITIVES]
 
     def findings(self, rule_ids: set[str]) -> list[Finding]:
         return [f for f in self.report.findings if f.rule_id in rule_ids]
@@ -104,6 +118,13 @@ class Context:
             pass
         self.unread.add(f"{self.rel(path)} (not readable or larger than {MAX_TEXT_BYTES // 1_000_000} MB)")
         return ""
+
+    def read_quietly(self, path: Path) -> str:
+        """Text for a second look at a file the scan already read, or already counted as skipped."""
+        try:
+            return path.read_text("utf-8", errors="replace") if path.stat().st_size <= MAX_TEXT_BYTES else ""
+        except OSError:
+            return ""
 
     def cached(self, key: str, fn: Callable[[Context], list[Hit]]) -> list[Hit]:
         if key not in self._cache:
@@ -151,6 +172,8 @@ def _walk(root: Path) -> tuple[list[Path], list[str], list[str]]:
         for d in sorted(dirs):
             full = here / d
             if d in IGNORED_DIRS:
+                if d != ".git" and not full.is_symlink() and _holds_code(full):
+                    left_out.append(f"{full.relative_to(root)} (code in a cache or version-control folder, not read)")
                 continue
             if d in DEPENDENCY_DIRS:
                 deps.append(str(full.relative_to(root)))
@@ -165,28 +188,44 @@ def _walk(root: Path) -> tuple[list[Path], list[str], list[str]]:
                 left_out.append(f"{full.relative_to(root)} (symlink, not followed)")
             elif full.is_file():
                 files.append(full)
+            else:
+                left_out.append(f"{full.relative_to(root)} (not a regular file)")
     return files, left_out, deps
 
 
+def _holds_code(folder: Path) -> bool:
+    return any(Path(n).suffix.lower() in CODE_SUFFIXES for _, _, names in os.walk(folder) for n in names)
+
+
+def _matches(root: Path, pattern: str) -> set[Path]:
+    """Files a pattern names. A matched folder means everything under it ("tests/**" matches only
+    folders before Python 3.13)."""
+    out: set[Path] = set()
+    for match in root.glob(pattern):
+        out |= {f.resolve() for f in ([match] if match.is_file() else match.rglob("*")) if f.is_file()}
+    return out
+
+
 def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
-           exclude_globs: list[str] | None = None) -> Context:
-    """Scan `root`, import CBOMs found in its top folder (plus `extra_cboms`), keep both apart.
+           exclude_globs: list[str] | None = None, cbom_covers: list[str] | None = None) -> Context:
+    """Scan `root`, import CBOMs found in its top folder and the operator's own (`extra_cboms`).
 
     `exclude`: exact paths left out (claims file, output file). `exclude_globs`: patterns relative
-    to `root` (e.g. "tests/**") left out of every check.
+    to `root` (e.g. "tests/**") left out of every check. `cbom_covers`: patterns for the files the
+    operator says the CBOM tool read, since a CBOM lists only files where it found something.
     """
     root = root.expanduser().resolve()
     files, left_out, deps = _walk(root)
     excluded = {p.resolve() for p in exclude}
-    if exclude_globs and root.is_dir():
-        # A matched folder excludes everything under it ("tests/**" matches only folders before Python 3.13).
-        for pattern in exclude_globs:
-            for match in root.glob(pattern):
-                matched = [match] if match.is_file() else [f for f in match.rglob("*") if f.is_file()]
-                excluded |= {f.resolve() for f in matched}
+    by_operator: set[Path] = set()
+    for pattern in exclude_globs or [] if root.is_dir() else []:
+        by_operator |= _matches(root, pattern)
+    excluded |= by_operator
 
-    sources, records, errors = [], [], []
-    candidates = [p for p in files if p.parent == root and CBOM_NAME.search(p.name)] if root.is_dir() else []
+    sources, records, given, errors = [], [], list[InventoryRecord](), []
+    operator = {p.resolve() for p in extra_cboms}
+    candidates = [p for p in files if p.parent == root and CBOM_NAME.search(p.name)
+                  and p.resolve() not in operator] if root.is_dir() else []
     for path in [*candidates, *extra_cboms]:
         try:
             source, recs = load_cbom(path)
@@ -200,8 +239,16 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
             continue  # pqdocket's own CBOM repeats the lexical scan: not independent evidence
         sources.append(source)
         records.extend(recs)
+        if path.resolve() in operator:
+            given.extend(recs)
 
-    excluded |= {p.resolve() for p in files if p.suffix.lower() == ".json" and _is_own_output(p)}
+    # Files that say they are pqdocket's own output are not scanned (they repeat old findings), but
+    # anything can say that, so each one not named by the operator is a gap.
+    own = {p.resolve() for p in files if p.suffix.lower() == ".json" and p.resolve() not in excluded
+           and _is_own_output(p)}
+    left_out += [f"{p.relative_to(root) if root.is_dir() else p.name} (says it is pqdocket output, not read; "
+                 "delete it or --exclude it)" for p in files if p.resolve() in own]
+    excluded |= own
     # Saved signed records: excluded only when strictly well-formed, so nothing else can hide this way.
     excluded |= {p.resolve() for p in files if p.suffix.lower() in (".json", ".html", ".htm")
                  and p.resolve() not in excluded and is_record_file(p)}
@@ -224,13 +271,31 @@ def gather(root: Path, extra_cboms: list[Path], exclude: set[Path],
         else:
             uncovered.append(str(p.relative_to(root)) if root.is_dir() else p.name)
 
-    usable = [r for r in records if _points_here(root, r)]
-    return Context(root, report, sources, records, usable, errors, files, uncovered, deps, non_code,
-                   frozenset(excluded))
-
-
-def _points_here(root: Path, record: InventoryRecord) -> bool:
     base = root if root.is_dir() else root.parent
+    code = {p.resolve() for p in files if p.suffix.lower() in CODE_SUFFIXES}
+    known = {p.resolve() for p in files if p.suffix.lower() not in NON_CODE_SUFFIXES}
+    usable, spoken = [], set[Path]()
+    for r in given:
+        here = _files_named(base, r) & known
+        if here:
+            usable.append(r)
+            spoken |= here
+    for pattern in cbom_covers or [] if root.is_dir() else []:
+        spoken |= _matches(root, pattern)
+    ctx = Context(root, report, sources, records, usable, errors, files, uncovered, deps, non_code,
+                  frozenset(excluded), left_by_operator=sum(p.is_relative_to(base) for p in by_operator),
+                  unspoken=sorted(str(p.relative_to(base)) for p in code - spoken),
+                  covers=list(cbom_covers or []), folder_cbom=len(records) > len(given))
+    for p in files:
+        if p.resolve() in include or p.suffix.lower() in EXTENSIONS | KEY_FILE_SUFFIXES:
+            uncovered += [f"{ctx.rel(p)}:{n} (a key or certificate that can't be read)"
+                          for n in unread_keys(ctx.read_quietly(p))]
+    return ctx
+
+
+def _files_named(base: Path, record: InventoryRecord) -> set[Path]:
+    """Files under `base` that the record's occurrences point at."""
+    out = set()
     for o in record.occurrences:
         location = Path(o.location)
         candidate = location if location.is_absolute() else (base / location).resolve()
@@ -239,8 +304,8 @@ def _points_here(root: Path, record: InventoryRecord) -> bool:
         except ValueError:
             continue
         if candidate.is_file():
-            return True
-    return False
+            out.add(candidate.resolve())
+    return out
 
 
 def _grep(ctx: Context, files: list[Path], patterns: list[tuple[re.Pattern[str], str, bool]]) -> list[Hit]:
@@ -352,6 +417,8 @@ def sig_providers(ctx: Context) -> list[Hit]:
 
 def record_ke(record: InventoryRecord) -> bool | None:
     """True: certainly classical key establishment; False: possibly; None: not KE evidence."""
+    if record.quantum_relevance == UNKNOWN and record.primitive in KE_PRIMITIVES:
+        return False  # it is key establishment, of a kind nobody has named
     if record.quantum_relevance != SHOR or record.asset_type == "certificate":
         return None
     if record.primitive in KE_PRIMITIVES or record.algorithm_family in KE_FAMILIES:

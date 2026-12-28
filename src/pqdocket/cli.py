@@ -170,6 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--claims", help=f"claims file (default: {CLAIMS_FILE} in the target folder)")
     check.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                        help='leave files out, relative to the target, e.g. "tests/**" (repeatable)')
+    check.add_argument("--cbom-covers", action="append", default=[], metavar="GLOB",
+                       help='files you know the --cbom tool read, e.g. "src/**" (repeatable); a CBOM lists only '
+                            "files where it found something, and your statement is written into the verdict")
     check.add_argument("--no-save", action="store_true", help="do not create or update the claims file")
     check.add_argument("--details", action="store_true", help="show all evidence, disproof checks and limits")
     check.add_argument("--output", help="write the full verdicts as JSON")
@@ -252,7 +255,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.sign:
                 record = Path(args.record)
                 exclude |= {record, record.with_suffix(".json")}
-            ctx = gather(target, [Path(p) for p in args.cbom], exclude=exclude, exclude_globs=args.exclude)
+            if args.cbom_covers and not args.cbom:
+                raise ClaimError("--cbom-covers says what the --cbom tool read, so it needs --cbom")
+            ctx = gather(target, [Path(p) for p in args.cbom], exclude=exclude, exclude_globs=args.exclude,
+                         cbom_covers=args.cbom_covers)
             claims, added = merge(load_claims(path), propose(ctx))
             if not args.no_save and (added or not path.exists()):
                 save_claims(path, claims)
